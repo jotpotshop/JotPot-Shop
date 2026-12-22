@@ -529,7 +529,7 @@ export const CourierManager: React.FC = () => {
               return (
                 <div
                   key={c.id}
-                  className={`bg-white rounded-3xl p-5 border transition-all ${
+                  className={`bg-white rounded-xl p-5 border transition-all ${
                     c.isActive ? 'border-gray-200 shadow-xs' : 'border-gray-200 opacity-80 bg-gray-50/50'
                   }`}
                 >
@@ -860,7 +860,7 @@ export const CourierManager: React.FC = () => {
             const matchingConfig = courierConfigs.find(c => c.id === selectedGuidePartner);
 
             return (
-              <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200 shadow-xs space-y-6">
+              <div className="bg-white rounded-xl p-6 sm:p-8 border border-gray-200 shadow-xs space-y-6">
                 {/* Header */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-gray-100">
                   <div>
@@ -977,7 +977,7 @@ export const CourierManager: React.FC = () => {
 
       {/* TAB 3: CONSIGNMENTS & LIVE PARCEL MONITORING */}
       {activeSubTab === 'consignments' && (
-        <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4 text-xs">
+        <div className="bg-white rounded-xl p-6 border border-gray-200 shadow-xs space-y-4 text-xs">
           {/* Header & Controls */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>

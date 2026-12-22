@@ -19,14 +19,14 @@ import {
   Tag,
 } from 'lucide-react';
 import { useShop, FREE_DELIVERY_THRESHOLD } from '../context/ShopContext';
-import { getAvailableStock } from '../utils/inventory';
 import {
   calculateDeliveryFee,
   CouponValidationItem,
   getCartItemKey,
   getPreferredProductImage,
   inferDeliveryZone,
-  resolveLiveProduct,
+  isBundleCartItem,
+  resolveCartItemPricing,
   validateCoupon,
 } from '../utils/cart';
 import { BD_DISTRICTS } from '../data/mockData';
@@ -60,6 +60,7 @@ export const CheckoutModal: React.FC = () => {
     buyNowItem,
     clearBuyNow,
     products,
+    bundles,
     appliedCoupon,
     applyCoupon,
     removeCoupon,
@@ -186,7 +187,7 @@ export const CheckoutModal: React.FC = () => {
           <button
             type="button"
             onClick={handleClose}
-            className="w-full py-3 min-h-[44px] bg-[#881337] hover:bg-[#6d0f2c] text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+            className="w-full py-3 min-h-[44px] bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
           >
             {t('কেনাকাটা শুরু করুন', 'Continue Shopping')}
           </button>
@@ -195,23 +196,25 @@ export const CheckoutModal: React.FC = () => {
     );
   }
 
-  // Always resolve live catalog product prices & stock
+  // Always resolve live catalog & bundle prices & stock
   const resolvedCheckoutItems = checkoutItems.map(item => {
-    const resolved = resolveLiveProduct(item, products);
-    return { item, resolved };
+    const pricing = resolveCartItemPricing(item, products, bundles);
+    return { item, pricing };
   });
 
   const checkoutSubtotal = resolvedCheckoutItems.reduce(
-    (sum, entry) => sum + Math.max(0, Number(entry.resolved.product.price) || 0) * entry.item.quantity,
+    (sum, entry) => sum + entry.pricing.unitPrice * entry.item.quantity,
     0
   );
 
   // Apply coupon only if valid against the current checkout items & rules
   const effectiveCoupon = appliedCoupon;
-  const checkoutCouponItems: CouponValidationItem[] = resolvedCheckoutItems.map(({ item, resolved }) => ({
-    productId: resolved.product.id,
-    category: resolved.product.category,
-    price: Math.max(0, Number(resolved.product.price) || 0),
+  const checkoutCouponItems: CouponValidationItem[] = resolvedCheckoutItems.map(({ item, pricing }) => ({
+    productId: pricing.product.id,
+    category: pricing.product.category,
+    bundleProductIds: pricing.isBundle ? pricing.bundle?.productIds || item.bundleProductIds : undefined,
+    bundleCategories: pricing.isBundle ? pricing.bundleProducts.map(p => p.category) : undefined,
+    price: pricing.unitPrice,
     quantity: item.quantity,
   }));
   const checkoutCouponCheck = effectiveCoupon
@@ -272,11 +275,29 @@ export const CheckoutModal: React.FC = () => {
     setDeliveryOption(inferDeliveryZone(dist));
   };
 
-  const inventoryIssues = resolvedCheckoutItems.filter(({ item, resolved }) => {
-    if (!resolved.existsInCatalog || resolved.isUnpublished) return true;
-    return getAvailableStock(resolved.product, item.selectedColor, item.selectedSize) < item.quantity;
+  const checkoutDemand = new Map<string, number>();
+  const inventoryIssues = resolvedCheckoutItems.filter(({ item, pricing }) => {
+    if (!pricing.existsInCatalog || pricing.isUnpublished) return true;
+    if (pricing.availableStock < item.quantity) return true;
+    if (isBundleCartItem(item) && Array.isArray(pricing.bundle?.productIds || item.bundleProductIds)) {
+      const pids = pricing.bundle?.productIds || item.bundleProductIds || [];
+      for (const pid of pids) {
+        checkoutDemand.set(pid, (checkoutDemand.get(pid) || 0) + item.quantity);
+      }
+    } else {
+      checkoutDemand.set(pricing.product.id, (checkoutDemand.get(pricing.product.id) || 0) + item.quantity);
+    }
+    return false;
   });
-  const hasInventoryErrors = inventoryIssues.length > 0;
+  let hasCombinedStockIssue = false;
+  for (const [pid, qtyNeeded] of checkoutDemand.entries()) {
+    const p = products.find(prod => prod.id === pid);
+    if (p && Math.max(0, Number(p.stock) || 0) < qtyNeeded) {
+      hasCombinedStockIssue = true;
+      break;
+    }
+  }
+  const hasInventoryErrors = inventoryIssues.length > 0 || hasCombinedStockIssue;
   const noPaymentEnabled = !codEnabled && !bkashEnabled && !nagadEnabled;
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
@@ -476,7 +497,7 @@ export const CheckoutModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label={t('অর্ডার ও ডেলিভারি তথ্য', 'Express Checkout')}
-        className="bg-white rounded-2xl w-full max-w-4xl shadow-xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[94dvh]"
+        className="bg-white rounded-xl w-full max-w-4xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[94dvh]"
       >
         {/* Header */}
         <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#e6e3dd] flex items-center justify-between gap-2 bg-[#faf9f7] shrink-0">
@@ -522,22 +543,22 @@ export const CheckoutModal: React.FC = () => {
         >
           <ol className="flex items-center justify-between gap-2 text-[11px] sm:text-xs">
             <li className="flex items-center gap-1.5 font-semibold text-[#111827] min-w-0">
-              <span className="w-5 h-5 rounded-full bg-[#881337] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                ১
+              <span className="w-5 h-5 rounded-full bg-[#15803d] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                {language === 'bn' ? '১' : '1'}
               </span>
               <span className="truncate">{t('তথ্য ও ঠিকানা', 'Details')}</span>
             </li>
             <li className="h-px flex-1 bg-[#e6e3dd]" aria-hidden="true" />
             <li className="flex items-center gap-1.5 font-semibold text-[#111827] min-w-0">
               <span className="w-5 h-5 rounded-full bg-[#111827] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                ২
+                {language === 'bn' ? '২' : '2'}
               </span>
               <span className="truncate">{t('পেমেন্ট', 'Payment')}</span>
             </li>
             <li className="h-px flex-1 bg-[#e6e3dd]" aria-hidden="true" />
             <li className="flex items-center gap-1.5 font-medium text-gray-500 min-w-0">
               <span className="w-5 h-5 rounded-full bg-[#faf9f7] border border-[#e6e3dd] text-gray-600 text-[10px] font-bold flex items-center justify-center shrink-0">
-                ৩
+                {language === 'bn' ? '৩' : '3'}
               </span>
               <span className="truncate">{t('নিশ্চিতকরণ', 'Confirm')}</span>
             </li>
@@ -582,7 +603,7 @@ export const CheckoutModal: React.FC = () => {
             {/* Customer Contact */}
             <div className="bg-[#faf9f7] p-4 rounded-xl border border-[#e6e3dd] space-y-3.5">
               <h4 className="text-xs font-bold text-[#111827] flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-[#881337]" />
+                <User className="w-3.5 h-3.5 text-[#15803d]" />
                 <span>{t('গ্রাহকের তথ্য', 'Customer Details')}</span>
               </h4>
 
@@ -646,7 +667,7 @@ export const CheckoutModal: React.FC = () => {
             {/* Delivery Location & Address */}
             <div className="bg-[#faf9f7] p-4 rounded-xl border border-[#e6e3dd] space-y-3.5">
               <h4 className="text-xs font-bold text-[#111827] flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#881337]" />
+                <MapPin className="w-3.5 h-3.5 text-[#15803d]" />
                 <span>{t('ডেলিভারি ঠিকানা', 'Delivery Address')}</span>
               </h4>
 
@@ -738,10 +759,10 @@ export const CheckoutModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setDeliveryOption('inside')}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-colors ${
+                    className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                       deliveryOption === 'inside'
-                        ? 'border-[#111827] bg-white text-[#111827] ring-1 ring-[#111827]'
-                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-gray-400'
+                        ? 'border-[#15803d] bg-[#f0fdf4] text-[#111827]'
+                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-[#9ca3af]'
                     }`}
                   >
                     <div className="text-xs font-semibold">
@@ -761,10 +782,10 @@ export const CheckoutModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setDeliveryOption('chattogram')}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-colors ${
+                    className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                       deliveryOption === 'chattogram'
-                        ? 'border-[#111827] bg-white text-[#111827] ring-1 ring-[#111827]'
-                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-gray-400'
+                        ? 'border-[#15803d] bg-[#f0fdf4] text-[#111827]'
+                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-[#9ca3af]'
                     }`}
                   >
                     <div className="text-xs font-semibold">
@@ -786,10 +807,10 @@ export const CheckoutModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setDeliveryOption('outside')}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-colors ${
+                    className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                       deliveryOption === 'outside'
-                        ? 'border-[#111827] bg-white text-[#111827] ring-1 ring-[#111827]'
-                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-gray-400'
+                        ? 'border-[#15803d] bg-[#f0fdf4] text-[#111827]'
+                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-[#9ca3af]'
                     }`}
                   >
                     <div className="text-xs font-semibold">
@@ -822,7 +843,7 @@ export const CheckoutModal: React.FC = () => {
             {/* Payment Method Selector */}
             <div className="bg-[#faf9f7] p-4 rounded-xl border border-[#e6e3dd] space-y-3.5">
               <h4 className="text-xs font-bold text-[#111827] flex items-center gap-1.5">
-                <CreditCard className="w-3.5 h-3.5 text-[#881337]" />
+                <CreditCard className="w-3.5 h-3.5 text-[#15803d]" />
                 <span>{t('পেমেন্ট মাধ্যম নির্বাচন করুন', 'Payment Method')}</span>
               </h4>
 
@@ -831,10 +852,10 @@ export const CheckoutModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('cod')}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-colors ${
+                    className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                       paymentMethod === 'cod'
-                        ? 'border-[#111827] bg-white text-[#111827] ring-1 ring-[#111827]'
-                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-gray-400'
+                        ? 'border-[#15803d] bg-[#f0fdf4] text-[#111827]'
+                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-[#9ca3af]'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
@@ -853,17 +874,19 @@ export const CheckoutModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('bkash')}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-colors ${
+                    className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                       paymentMethod === 'bkash'
-                        ? 'border-pink-700 bg-white text-[#111827] ring-1 ring-pink-700'
-                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-gray-400'
+                        ? 'border-[#15803d] bg-[#f0fdf4] text-[#111827]'
+                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-[#9ca3af]'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
-                      <span className="w-4 h-4 rounded-full bg-pink-600 text-white text-[9px] font-bold flex items-center justify-center shrink-0">
+                      <span className="w-4 h-4 rounded-full bg-[#111827] text-white text-[9px] font-bold flex items-center justify-center shrink-0">
                         b
                       </span>
-                      <span className="text-xs font-semibold text-pink-800">bKash (বিকাশ)</span>
+                      <span className="text-xs font-semibold text-[#111827]">
+                        {t('বিকাশ (bKash)', 'bKash')}
+                      </span>
                     </div>
                     <p className="text-[11px] text-gray-500 mt-1">
                       {t('মোবাইল ব্যাংকিং', 'Mobile Banking')}
@@ -875,20 +898,22 @@ export const CheckoutModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('nagad')}
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition-colors ${
+                    className={`p-3 rounded-lg border text-left cursor-pointer transition-colors ${
                       paymentMethod === 'nagad'
-                        ? 'border-amber-700 bg-white text-[#111827] ring-1 ring-amber-700'
-                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-gray-400'
+                        ? 'border-[#15803d] bg-[#f0fdf4] text-[#111827]'
+                        : 'border-[#e6e3dd] bg-white text-gray-700 hover:border-[#9ca3af]'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
-                      <span className="w-4 h-4 rounded-full bg-amber-600 text-white text-[9px] font-bold flex items-center justify-center shrink-0">
-                        ন
+                      <span className="w-4 h-4 rounded-full bg-[#111827] text-white text-[9px] font-bold flex items-center justify-center shrink-0">
+                        N
                       </span>
-                      <span className="text-xs font-semibold text-amber-800">Nagad (নগদ)</span>
+                      <span className="text-xs font-semibold text-[#111827]">
+                        {t('নগদ (Nagad)', 'Nagad')}
+                      </span>
                     </div>
                     <p className="text-[11px] text-gray-500 mt-1">
-                      {t('নগদ পেমেন্ট', 'Nagad Pay')}
+                      {t('মোবাইল ব্যাংকিং', 'Mobile Banking')}
                     </p>
                   </button>
                 )}
@@ -896,14 +921,14 @@ export const CheckoutModal: React.FC = () => {
 
               {/* bKash Payment Form */}
               {bkashEnabled && paymentMethod === 'bkash' && (
-                <div className="mt-2 bg-white p-4 rounded-xl border border-pink-200 space-y-3">
+                <div className="mt-2 bg-white p-4 rounded-lg border border-[#e6e3dd] space-y-3">
                   <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
-                    <span className="text-xs font-bold text-pink-900">
+                    <span className="text-xs font-bold text-[#111827]">
                       {paymentSettings.bkashAccountType === 'Personal'
                         ? t('বিকাশ পার্সোনাল সেন্ড মানি', 'bKash Personal Send Money')
                         : t('বিকাশ মার্চেন্ট পেমেন্ট', 'bKash Merchant Payment')}
                     </span>
-                    <span className="text-[11px] text-pink-800 font-medium">
+                    <span className="text-[11px] text-[#6b7280] font-medium">
                       {paymentSettings.bkashAccountType === 'Personal' ? 'Personal' : 'Merchant'}
                     </span>
                   </div>
@@ -945,8 +970,7 @@ export const CheckoutModal: React.FC = () => {
                         </div>
                         <div className="flex items-center justify-between text-xs text-[#111827] font-semibold pt-1 tabular-nums">
                           <span>{t('সেন্ড মানি অ্যামাউন্ট:', 'Amount to Send:')}</span>
-                          <span className="text-[#881337] font-bold">
-                            {formatPrice(totalAmount)}
+                          <span className="price-highlight">
                           </span>
                         </div>
                       </div>
@@ -1026,14 +1050,14 @@ export const CheckoutModal: React.FC = () => {
 
               {/* Nagad Payment Form */}
               {nagadEnabled && paymentMethod === 'nagad' && (
-                <div className="mt-2 bg-white p-4 rounded-xl border border-amber-200 space-y-3">
+                <div className="mt-2 bg-white p-4 rounded-lg border border-[#e6e3dd] space-y-3">
                   <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
-                    <span className="text-xs font-bold text-amber-900">
+                    <span className="text-xs font-bold text-[#111827]">
                       {paymentSettings.nagadAccountType === 'Personal'
                         ? t('নগদ পার্সোনাল সেন্ড মানি', 'Nagad Personal Send Money')
                         : t('নগদ মার্চেন্ট পেমেন্ট', 'Nagad Merchant Payment')}
                     </span>
-                    <span className="text-[11px] text-amber-800 font-medium">
+                    <span className="text-[11px] text-[#6b7280] font-medium">
                       {paymentSettings.nagadAccountType === 'Personal' ? 'Personal' : 'Merchant'}
                     </span>
                   </div>
@@ -1075,8 +1099,7 @@ export const CheckoutModal: React.FC = () => {
                         </div>
                         <div className="flex items-center justify-between text-xs text-[#111827] font-semibold pt-1 tabular-nums">
                           <span>{t('সেন্ড মানি অ্যামাউন্ট:', 'Amount to Send:')}</span>
-                          <span className="text-[#881337] font-bold">
-                            {formatPrice(totalAmount)}
+                          <span className="price-highlight">
                           </span>
                         </div>
                       </div>
@@ -1165,19 +1188,26 @@ export const CheckoutModal: React.FC = () => {
 
               {/* Preview items with live prices & size/color variants */}
               <div className="max-h-56 overflow-y-auto divide-y divide-[#e6e3dd] space-y-2 pr-1">
-                {resolvedCheckoutItems.map(({ item, resolved }) => {
-                  const live = resolved.product;
-                  const unitPrice = Math.max(0, Number(live.price) || 0);
+                {resolvedCheckoutItems.map(({ item, pricing }) => {
+                  const live = pricing.product;
+                  const unitPrice = pricing.unitPrice;
                   const displayName =
-                    language === 'bn' ? live.nameBn || live.name : live.name || live.nameBn;
+                    language === 'bn'
+                      ? pricing.displayNameBn || pricing.displayName
+                      : pricing.displayName || pricing.displayNameBn;
                   const thumbSrc = getPreferredProductImage(live);
-                  const variantText = [item.selectedColor, item.selectedSize]
-                    .filter(Boolean)
-                    .join(' · ');
+                  const variantText = pricing.isBundle
+                    ? t('কম্বো বান্ডেল', 'Combo Bundle')
+                    : [item.selectedColor, item.selectedSize].filter(Boolean).join(' · ');
 
                   return (
                     <div
-                      key={getCartItemKey(live.id, item.selectedColor, item.selectedSize)}
+                      key={getCartItemKey(
+                        live.id,
+                        item.selectedColor,
+                        item.selectedSize,
+                        pricing.isBundle ? item.bundleId : undefined
+                      )}
                       className="pt-2.5 first:pt-0 flex items-center justify-between text-xs gap-2.5"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -1192,7 +1222,7 @@ export const CheckoutModal: React.FC = () => {
                           )}
                         </div>
                       </div>
-                      <span className="font-semibold text-[#111827] shrink-0 tabular-nums text-right">
+                      <span className="price-highlight shrink-0 text-right">
                         {formatPrice(unitPrice * item.quantity)}
                       </span>
                     </div>
@@ -1227,7 +1257,7 @@ export const CheckoutModal: React.FC = () => {
                           removeCoupon();
                           setCouponError('');
                         }}
-                        className="text-[11px] font-semibold text-[#881337] hover:underline cursor-pointer shrink-0"
+                        className="text-[11px] font-semibold text-[#15803d] hover:underline cursor-pointer shrink-0"
                       >
                         {t('বাতিল', 'Remove')}
                       </button>
@@ -1268,7 +1298,7 @@ export const CheckoutModal: React.FC = () => {
                   </div>
                 )}
                 {couponError && (
-                  <p className="text-[11px] text-[#881337] leading-snug flex items-start gap-1">
+                  <p className="text-[11px] text-[#15803d] leading-snug flex items-start gap-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>{couponError}</span>
                   </p>
@@ -1307,7 +1337,7 @@ export const CheckoutModal: React.FC = () => {
 
                 <div className="border-t border-[#e6e3dd] pt-2.5 flex justify-between text-base font-bold text-[#111827]">
                   <span>{t('মোট প্রদেয় টাকা', 'Total Payable')}</span>
-                  <span className="text-[#881337] text-lg">{formatPrice(totalAmount)}</span>
+                  <span className="price-highlight text-lg">{formatPrice(totalAmount)}</span>
                 </div>
               </div>
             </div>
@@ -1330,7 +1360,7 @@ export const CheckoutModal: React.FC = () => {
 
             {/* Error banner */}
             {errorMessage && (
-              <div className="bg-rose-50 border border-rose-200 text-[#881337] text-xs p-3 rounded-xl flex items-start gap-2">
+              <div className="bg-rose-50 border border-rose-200 text-[#b91c1c] text-xs p-3 rounded-xl flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{errorMessage}</span>
               </div>
@@ -1341,7 +1371,7 @@ export const CheckoutModal: React.FC = () => {
               <button
                 type="submit"
                 disabled={isSubmitting || hasInventoryErrors || noPaymentEnabled}
-                className="w-full bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-sm sm:text-base py-3.5 min-h-[48px] rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-gray-300"
+                className="w-full bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm sm:text-base py-3.5 min-h-[46px] rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-gray-300"
               >
                 {isSubmitting ? (
                   <span>{t('অর্ডার প্রসেস হচ্ছে...', 'Processing Order...')}</span>

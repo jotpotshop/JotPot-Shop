@@ -63,7 +63,11 @@ const OrderEditModalContent: React.FC<OrderEditModalContentProps> = ({
     setItems(prev => prev.filter((_, i) => i !== index));
   };
 
-  const subtotal = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const resolveItemUnitPrice = (item: (typeof items)[number]) =>
+    typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+      ? item.unitPrice
+      : item.product.price;
+  const subtotal = items.reduce((sum, item) => sum + resolveItemUnitPrice(item) * item.quantity, 0);
   const totalAmount = Math.max(0, subtotal - Number(discount) + Number(deliveryFee));
 
   const handleSave = (e: React.FormEvent) => {
@@ -93,7 +97,7 @@ const OrderEditModalContent: React.FC<OrderEditModalContentProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[94vh]">
+      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-lg overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[94vh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#1f2937] flex items-center justify-between bg-[#111827] text-white">
           <div className="flex items-center space-x-3">
@@ -239,11 +243,14 @@ const OrderEditModalContent: React.FC<OrderEditModalContentProps> = ({
                       </div>
                     )}
                     <div className="min-w-0">
-                      <p className="font-bold text-[#111827] truncate text-xs">{item.product.name}</p>
+                      <p className="font-bold text-[#111827] truncate text-xs">
+                        {item.isBundle ? (item.bundleTitleBn || item.bundleTitle || item.product.name) : item.product.name}
+                      </p>
                       <div className="flex items-center space-x-2 text-[10px] text-gray-500 tabular-nums">
+                        {item.isBundle && <span>Bundle</span>}
                         {item.selectedColor && <span>Color: {item.selectedColor}</span>}
                         {item.selectedSize && <span>Size: {item.selectedSize}</span>}
-                        <span className="font-bold text-[#881337]">Unit: {formatPrice(item.product.price)}</span>
+                        <span className="font-bold text-[#9f1239]">Unit: {formatPrice(resolveItemUnitPrice(item))}</span>
                       </div>
                     </div>
                   </div>
@@ -268,7 +275,7 @@ const OrderEditModalContent: React.FC<OrderEditModalContentProps> = ({
                     </div>
 
                     <span className="font-bold text-[#111827] w-16 text-right">
-                      {formatPrice(item.product.price * item.quantity)}
+                      {formatPrice(resolveItemUnitPrice(item) * item.quantity)}
                     </span>
 
                     <button

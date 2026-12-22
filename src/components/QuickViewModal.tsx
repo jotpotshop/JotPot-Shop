@@ -16,8 +16,10 @@ import {
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { getAvailableStock, getStockStatusInfo } from '../utils/inventory';
+import { getLocalizedProductDescription, getLocalizedProductName } from '../utils/localize';
 import { renderFormattedDescription } from '../utils/sanitizeHtml';
 import { buildProductUrl, navigateTo } from '../utils/navigation';
+import { PriceDisplay } from './PriceDisplay';
 
 export const QuickViewModal: React.FC = () => {
   const {
@@ -95,11 +97,11 @@ export const QuickViewModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col border border-[#e6e3dd]">
+      <div className="bg-white rounded-xl w-full max-w-4xl overflow-hidden my-auto max-h-[92dvh] flex flex-col border border-[#e6e3dd]">
         {/* Header bar */}
         <div className="px-5 py-3.5 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7]">
           <div className="flex items-center gap-2 text-xs text-gray-600 min-w-0">
-            <span className="font-semibold text-[#881337] whitespace-nowrap">
+            <span className="font-semibold text-[#15803d] whitespace-nowrap">
               {language === 'bn' ? product.categoryBn : product.category}
             </span>
             {product.subcategory && (
@@ -161,8 +163,8 @@ export const QuickViewModal: React.FC = () => {
                   {t('স্টক আউট', 'Out of Stock')}
                 </div>
               ) : product.discountPercent ? (
-                <div className="absolute top-3 left-3 bg-[#881337] text-white text-[11px] font-semibold px-2.5 py-1 rounded tabular-nums">
-                  -{product.discountPercent}%
+                <div className="absolute top-3 left-3 bg-[#9f1239] text-white text-[11px] font-bold px-2.5 py-1 rounded tabular-nums">
+                  −{product.discountPercent}%
                 </div>
               ) : null}
             </div>
@@ -197,7 +199,7 @@ export const QuickViewModal: React.FC = () => {
             {/* Trust and Guarantee notes */}
             <div className="bg-[#faf9f7] rounded-xl p-4 space-y-2.5 border border-[#e6e3dd] text-xs text-gray-700">
               <div className="flex items-center gap-2.5 text-[#111827] font-medium">
-                <Truck className="w-4 h-4 text-[#881337] shrink-0" />
+                <Truck className="w-4 h-4 text-[#15803d] shrink-0" />
                 <span>{language === 'bn' ? product.deliveryDaysBn : product.deliveryDays}</span>
               </div>
               <div className="flex items-center gap-2.5">
@@ -229,37 +231,29 @@ export const QuickViewModal: React.FC = () => {
               </div>
 
               <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#111827] leading-snug">
-                {language === 'bn' ? product.nameBn : product.name}
+                {getLocalizedProductName(product, language)}
               </h2>
 
               <p className="text-xs text-gray-500 mt-1 tabular-nums">
                 SKU: <span className="font-mono text-gray-700">{product.sku}</span>
               </p>
 
-              {/* Price Row */}
-              <div className="mt-3.5 flex flex-wrap items-baseline gap-2.5 tabular-nums">
-                <span className="text-2xl sm:text-3xl font-bold text-[#111827]">
-                  {formatPrice(product.price)}
-                </span>
-                {product.oldPrice && (
-                  <span className="text-base text-gray-400 line-through">
-                    {formatPrice(product.oldPrice)}
-                  </span>
-                )}
-                {product.oldPrice && product.oldPrice > product.price && (
-                  <span className="text-xs font-semibold text-[#881337]">
-                    · {t(
-                      `সাশ্রয় ${formatPrice(product.oldPrice - product.price)}`,
-                      `Save ${formatPrice(product.oldPrice - product.price)}`
-                    )}
-                  </span>
-                )}
-              </div>
+              {/* Highlighted Price Row */}
+              <PriceDisplay
+                price={product.price}
+                oldPrice={product.oldPrice}
+                discountPercent={product.discountPercent}
+                size="xl"
+                showDiscountPercent
+                showSavings
+                savingsAlwaysVisible
+                className="mt-3.5"
+              />
 
               {/* Stock status */}
               <div className="mt-2.5">
                 {isOutOfStock ? (
-                  <span className="inline-flex items-center gap-1.5 text-[#881337] text-xs font-semibold">
+                  <span className="inline-flex items-center gap-1.5 text-[#15803d] text-xs font-semibold">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     {t('স্টক আউট — এই ভ্যারিয়েন্ট বর্তমানে শেষ', 'Out of stock — this variant is currently unavailable')}
                   </span>
@@ -281,7 +275,7 @@ export const QuickViewModal: React.FC = () => {
                 <div className="mt-5">
                   <div className="flex items-center justify-between text-xs font-semibold text-[#111827] mb-2">
                     <span>{t('রং নির্বাচন করুন:', 'Select Color:')}</span>
-                    <span className="text-[#881337]">{currentColor}</span>
+                    <span className="text-[#15803d]">{currentColor}</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {product.colors.map(col => {
@@ -316,7 +310,7 @@ export const QuickViewModal: React.FC = () => {
                 <div className="mt-4">
                   <div className="flex items-center justify-between text-xs font-semibold text-[#111827] mb-2">
                     <span>{t('সাইজ নির্বাচন করুন:', 'Select Size:')}</span>
-                    <span className="text-[#881337]">{currentSize}</span>
+                    <span className="text-[#15803d]">{currentSize}</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {product.sizes.map(sz => {
@@ -417,10 +411,10 @@ export const QuickViewModal: React.FC = () => {
                 <button
                   disabled={isOutOfStock}
                   onClick={handleBuyNow}
-                  className={`w-full font-semibold text-xs sm:text-sm py-3 min-h-[44px] rounded-xl flex items-center justify-center gap-2 transition-colors ${
+                  className={`w-full font-semibold text-xs sm:text-sm py-3 min-h-[44px] rounded-lg flex items-center justify-center gap-2 transition-colors ${
                     isOutOfStock
                       ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                      : 'bg-[#881337] hover:bg-[#6d0f2c] text-white cursor-pointer'
+                      : 'bg-[#15803d] hover:bg-[#166534] text-white cursor-pointer'
                   }`}
                 >
                   <span>{isOutOfStock ? t('স্টক নেই', 'No Stock') : t('এখনই কিনুন', 'Buy Now')}</span>
@@ -430,9 +424,9 @@ export const QuickViewModal: React.FC = () => {
               <div className="flex items-center justify-between gap-2 pt-1">
                 <button
                   onClick={() => toggleWishlist(product.id)}
-                  className="text-xs font-medium text-gray-600 hover:text-[#881337] py-1.5 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="text-xs font-medium text-gray-600 hover:text-[#15803d] py-1.5 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Heart className={`w-4 h-4 ${isWished ? 'fill-[#881337] text-[#881337]' : ''}`} />
+                  <Heart className={`w-4 h-4 ${isWished ? 'fill-[#15803d] text-[#15803d]' : ''}`} />
                   <span>
                     {isWished
                       ? t('উইশলিস্ট থেকে বাদ দিন', 'Remove from Wishlist')
@@ -449,7 +443,7 @@ export const QuickViewModal: React.FC = () => {
                     setQuickViewProduct(null);
                     navigateTo(buildProductUrl(product.id));
                   }}
-                  className="text-xs font-semibold text-[#881337] hover:underline flex items-center gap-1"
+                  className="text-xs font-semibold text-[#15803d] hover:underline flex items-center gap-1"
                 >
                   <span>{t('সম্পূর্ণ বিবরণ দেখুন', 'Full Details')}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -465,7 +459,7 @@ export const QuickViewModal: React.FC = () => {
             <button
               onClick={() => setActiveTab('details')}
               className={`pb-2.5 border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'details' ? 'border-[#881337] text-[#881337]' : 'border-transparent text-gray-500 hover:text-[#111827]'
+                activeTab === 'details' ? 'border-[#15803d] text-[#15803d]' : 'border-transparent text-gray-500 hover:text-[#111827]'
               }`}
             >
               {t('পণ্যের বিবরণ', 'Description')}
@@ -473,7 +467,7 @@ export const QuickViewModal: React.FC = () => {
             <button
               onClick={() => setActiveTab('specs')}
               className={`pb-2.5 border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'specs' ? 'border-[#881337] text-[#881337]' : 'border-transparent text-gray-500 hover:text-[#111827]'
+                activeTab === 'specs' ? 'border-[#15803d] text-[#15803d]' : 'border-transparent text-gray-500 hover:text-[#111827]'
               }`}
             >
               {t('স্পেসিফিকেশন', 'Specifications')}
@@ -481,7 +475,7 @@ export const QuickViewModal: React.FC = () => {
             <button
               onClick={() => setActiveTab('reviews')}
               className={`pb-2.5 border-b-2 transition-colors cursor-pointer tabular-nums ${
-                activeTab === 'reviews' ? 'border-[#881337] text-[#881337]' : 'border-transparent text-gray-500 hover:text-[#111827]'
+                activeTab === 'reviews' ? 'border-[#15803d] text-[#15803d]' : 'border-transparent text-gray-500 hover:text-[#111827]'
               }`}
             >
               {t(`কাস্টমার রিভিউ (${product.reviews.length})`, `Reviews (${product.reviews.length})`)}
@@ -491,11 +485,7 @@ export const QuickViewModal: React.FC = () => {
           {activeTab === 'details' && (
             <div className="space-y-5">
               <div className="rich-description-preview text-sm text-[#374151]">
-                {renderFormattedDescription(
-                  language === 'bn'
-                    ? (product.descriptionBn || product.description)
-                    : (product.description || product.descriptionBn)
-                )}
+                {renderFormattedDescription(getLocalizedProductDescription(product, language))}
               </div>
 
               {/* Frequently Bought Together Box */}
@@ -516,7 +506,7 @@ export const QuickViewModal: React.FC = () => {
 
                     return (
                       <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                        <span className="text-sm font-bold text-[#111827]">{formatPrice(liveRelated.price)}</span>
+                        <span className="price-highlight text-sm">{formatPrice(liveRelated.price)}</span>
                         <button
                           disabled={isRelatedOut}
                           onClick={() => {

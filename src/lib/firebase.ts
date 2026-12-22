@@ -37,6 +37,7 @@ import {
   DeliverySettings,
   Order,
   OrderAuditLogEntry,
+  CartItem,
   BundleOffer,
   ReturnPolicySettings,
   SeoSettings,
@@ -54,7 +55,10 @@ import { getAvailableStock } from '../utils/inventory';
 import {
   calculateDeliveryFee,
   CouponValidationItem,
+  expandOrderItemsForStock,
+  isBundleCartItem,
   normalizeCouponCode,
+  resolveCartItemPricing,
   validateCoupon,
 } from '../utils/cart';
 import firebaseConfigJson from '../../firebase-applet-config.json';
@@ -1390,17 +1394,78 @@ export async function executeAtomicOrderCheckout(
     }
   }
 
-  // Helper to verify live catalog prices, stock, unpublished flags, coupons, and delivery fee
+  // Helper to verify live catalog prices, bundle offers, stock, unpublished flags, coupons, and delivery fee
   const buildAuthoritativeOrder = (
     baseOrder: Order,
     dbProducts: Product[],
     dbCoupons: Coupon[],
-    dbDelivery: DeliverySettings | null
+    dbDelivery: DeliverySettings | null,
+    dbBundles: BundleOffer[] = []
   ): { ok: true; order: Order } | { ok: false; error: string } => {
     const errors: string[] = [];
-    const verifiedItems = [];
+    const verifiedItems: CartItem[] = [];
+    const couponMetaByIndex: Array<{ bundleProductIds?: string[]; bundleCategories?: string[] }> = [];
+    const aggregatedProductDemand = new Map<string, number>();
 
     for (const cartItem of baseOrder.items) {
+      if (isBundleCartItem(cartItem)) {
+        const pricing = resolveCartItemPricing(cartItem, dbProducts, dbBundles, true);
+        if (!pricing.existsInCatalog || !pricing.bundle) {
+          errors.push(
+            `"${pricing.displayNameBn || pricing.displayName}" (বান্ডেলটি আর উপলব্ধ নেই)`
+          );
+          continue;
+        }
+        if (pricing.isUnpublished) {
+          errors.push(
+            `"${pricing.displayNameBn || pricing.displayName}" (বর্তমানে বিক্রয়ের জন্য উপলব্ধ নয়)`
+          );
+          continue;
+        }
+        if (pricing.unitPrice <= 0) {
+          errors.push(
+            `"${pricing.displayNameBn || pricing.displayName}" (বান্ডেলের সঠিক মূল্য পাওয়া যায়নি)`
+          );
+          continue;
+        }
+        if (pricing.availableStock < cartItem.quantity) {
+          const outText =
+            pricing.outOfStockNames.length > 0
+              ? ` (${pricing.outOfStockNames.join(', ')})`
+              : '';
+          errors.push(
+            `"${pricing.displayNameBn || pricing.displayName}"${outText}: বর্তমানে মাত্র ${pricing.availableStock}টি বান্ডেল স্টকে আছে, কিন্তু ${cartItem.quantity}টি চাওয়া হয়েছে`
+          );
+          continue;
+        }
+        const liveBundle = pricing.bundle;
+        for (const pid of liveBundle.productIds) {
+          aggregatedProductDemand.set(pid, (aggregatedProductDemand.get(pid) || 0) + cartItem.quantity);
+        }
+        const primaryProd = pricing.bundleProducts[0] || pricing.product;
+        verifiedItems.push({
+          ...cartItem,
+          product: cleanFirestorePayload({
+            ...primaryProd,
+            price: pricing.unitPrice,
+          }) as Product,
+          unitPrice: pricing.unitPrice,
+          isBundle: true,
+          bundleId: liveBundle.id,
+          bundleTitle: liveBundle.title || pricing.displayName,
+          bundleTitleBn: liveBundle.titleBn || pricing.displayNameBn,
+          bundleProductIds: [...liveBundle.productIds],
+          bundleRegularPrice: pricing.regularPrice,
+          selectedColor: undefined,
+          selectedSize: undefined,
+        });
+        couponMetaByIndex.push({
+          bundleProductIds: [...liveBundle.productIds],
+          bundleCategories: pricing.bundleProducts.map(p => p.category),
+        });
+        continue;
+      }
+
       const liveProduct = dbProducts.find(p => p.id === cartItem.product.id);
       if (!liveProduct) {
         errors.push(`"${cartItem.product.nameBn || cartItem.product.name}" (পণ্যটি আর তালিকায় নেই)`);
@@ -1425,11 +1490,37 @@ export async function executeAtomicOrderCheckout(
         );
         continue;
       }
+      aggregatedProductDemand.set(
+        liveProduct.id,
+        (aggregatedProductDemand.get(liveProduct.id) || 0) + cartItem.quantity
+      );
       const authoritativePrice = Math.max(0, Number(liveProduct.price) || 0);
       verifiedItems.push({
         ...cartItem,
         product: cleanFirestorePayload({ ...liveProduct, price: authoritativePrice }) as Product,
+        unitPrice: authoritativePrice,
+        isBundle: undefined,
+        bundleId: undefined,
+        bundleTitle: undefined,
+        bundleTitleBn: undefined,
+        bundleProductIds: undefined,
+        bundleRegularPrice: undefined,
       });
+      couponMetaByIndex.push({});
+    }
+
+    // Verify combined total stock across standalone items + bundle components sharing the same product ID
+    if (errors.length === 0) {
+      for (const [pid, totalRequired] of aggregatedProductDemand.entries()) {
+        const liveProduct = dbProducts.find(p => p.id === pid);
+        if (!liveProduct) continue;
+        const totalAvailable = Math.max(0, Number(liveProduct.stock) || 0);
+        if (totalAvailable < totalRequired) {
+          errors.push(
+            `"${liveProduct.nameBn || liveProduct.name}": বান্ডেল ও একক পণ্য মিলে মোট ${totalRequired}টি প্রয়োজন, কিন্তু স্টকে আছে ${totalAvailable}টি`
+          );
+        }
+      }
     }
 
     if (errors.length > 0) {
@@ -1437,7 +1528,12 @@ export async function executeAtomicOrderCheckout(
     }
 
     const subtotal = verifiedItems.reduce(
-      (sum, item) => sum + (Number(item.product.price) || 0) * item.quantity,
+      (sum, item) =>
+        sum +
+        (typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+          ? item.unitPrice
+          : Number(item.product.price) || 0) *
+          item.quantity,
       0
     );
 
@@ -1449,10 +1545,15 @@ export async function executeAtomicOrderCheckout(
         c => c.code && normalizeCouponCode(c.code) === normalizedCode
       );
       if (matchedCoupon) {
-        const validationItems: CouponValidationItem[] = verifiedItems.map(vi => ({
+        const validationItems: CouponValidationItem[] = verifiedItems.map((vi, idx) => ({
           productId: vi.product.id,
           category: vi.product.category,
-          price: Number(vi.product.price) || 0,
+          bundleProductIds: couponMetaByIndex[idx]?.bundleProductIds,
+          bundleCategories: couponMetaByIndex[idx]?.bundleCategories,
+          price:
+            typeof vi.unitPrice === 'number' && Number.isFinite(vi.unitPrice)
+              ? vi.unitPrice
+              : Number(vi.product.price) || 0,
           quantity: vi.quantity,
         }));
         const customerKey = (baseOrder.customerUid || baseOrder.phone || '').trim();
@@ -1511,9 +1612,10 @@ export async function executeAtomicOrderCheckout(
   // Customer / Guest direct checkout path (compatible with least-privilege rules)
   if (!isStaffSession) {
     try {
-      const [catalogSnap, deliverySnap] = await Promise.all([
+      const [catalogSnap, deliverySnap, bundlesSnap] = await Promise.all([
         getDoc(doc(db, 'settings', 'products_catalog')),
         getDoc(doc(db, 'settings', 'delivery')).catch(() => null),
+        getDoc(doc(db, 'settings', 'bundles')).catch(() => null),
       ]);
       recordDatabaseRead();
 
@@ -1528,6 +1630,11 @@ export async function executeAtomicOrderCheckout(
           error: 'বর্তমানে স্টোরে কোনো পণ্য ক্যাটালগ পাওয়া যায়নি। অনুগ্রহ করে পরে আবার চেষ্টা করুন।',
         };
       }
+
+      const dbBundles: BundleOffer[] =
+        bundlesSnap && bundlesSnap.exists() && Array.isArray(bundlesSnap.data()?.items)
+          ? (bundlesSnap.data()!.items as BundleOffer[])
+          : [];
 
       // Private exact-code single coupon lookup (never lists all coupons!)
       let dbCoupons: Coupon[] = [];
@@ -1546,7 +1653,7 @@ export async function executeAtomicOrderCheckout(
           ? (deliverySnap.data() as DeliverySettings)
           : null;
 
-      const verified = buildAuthoritativeOrder(order, dbProducts, dbCoupons, dbDelivery);
+      const verified = buildAuthoritativeOrder(order, dbProducts, dbCoupons, dbDelivery, dbBundles);
       if (!verified.ok) {
         return { success: false, error: verified.error };
       }
@@ -1589,6 +1696,9 @@ export async function executeAtomicOrderCheckout(
       const deliveryRef = doc(db, 'settings', 'delivery');
       const deliverySnap = await transaction.get(deliveryRef);
 
+      const bundlesRef = doc(db, 'settings', 'bundles');
+      const bundlesSnap = await transaction.get(bundlesRef);
+
       if (existingOrderSnap.exists()) {
         return {
           success: true,
@@ -1614,15 +1724,22 @@ export async function executeAtomicOrderCheckout(
         ? (deliverySnap.data() as DeliverySettings)
         : null;
 
-      const verified = buildAuthoritativeOrder(order, dbProducts, dbCoupons, dbDelivery);
+      const dbBundles: BundleOffer[] =
+        bundlesSnap.exists() && Array.isArray(bundlesSnap.data()?.items)
+          ? (bundlesSnap.data()!.items as BundleOffer[])
+          : [];
+
+      const verified = buildAuthoritativeOrder(order, dbProducts, dbCoupons, dbDelivery, dbBundles);
       if (!verified.ok) {
         throw new Error(`INSUFFICIENT_STOCK: ${verified.error}`);
       }
 
       const authoritativeOrder = verified.order;
+      const expandedDemands = expandOrderItemsForStock(authoritativeOrder.items);
+      const touchedProductIds = new Set(expandedDemands.map(d => d.productId));
 
       const updatedProducts = dbProducts.map(p => {
-        const itemsForProduct = authoritativeOrder.items.filter(ci => ci.product.id === p.id);
+        const itemsForProduct = expandedDemands.filter(d => d.productId === p.id);
         if (itemsForProduct.length === 0) {
           return cleanFirestorePayload(p);
         }
@@ -1672,8 +1789,8 @@ export async function executeAtomicOrderCheckout(
         { merge: true }
       );
 
-      for (const item of authoritativeOrder.items) {
-        const updatedP = cleanUpdatedProducts.find(p => p.id === item.product.id);
+      for (const productId of touchedProductIds) {
+        const updatedP = cleanUpdatedProducts.find(p => p.id === productId);
         if (updatedP) {
           transaction.set(doc(db, 'products', updatedP.id), cleanFirestorePayload(updatedP), {
             merge: true,

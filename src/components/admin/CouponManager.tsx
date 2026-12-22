@@ -366,7 +366,7 @@ export const CouponManager: React.FC = () => {
             if (e.target === e.currentTarget && !saving) setShowModal(false);
           }}
         >
-          <div className="bg-white rounded-2xl w-full max-w-xl shadow-2xl border border-[#e6e3dd] overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+          <div className="bg-white rounded-2xl w-full max-w-xl shadow-lg border border-[#e6e3dd] overflow-hidden my-auto max-h-[92dvh] flex flex-col">
             <div className="px-5 py-4 bg-[#111827] text-white flex items-center justify-between shrink-0">
               <h3 className="font-bold text-sm">
                 {editingCode ? `কুপন সম্পাদনা: ${editingCode}` : 'নতুন প্রাইভেট কুপন তৈরি করুন'}

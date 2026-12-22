@@ -477,7 +477,7 @@ export const TrustSectionManager: React.FC = () => {
           </div>
 
           {/* Features Table / List */}
-          <div className="bg-white rounded-3xl border border-gray-200 shadow-xs overflow-hidden">
+          <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
             {filteredFeatures.length === 0 ? (
               <div className="p-10 text-center space-y-3">
                 <ShieldCheck className="w-10 h-10 text-gray-300 mx-auto" />
@@ -597,7 +597,7 @@ export const TrustSectionManager: React.FC = () => {
 
       {/* TAB 2: CONTENT & HEADINGS */}
       {activeTab === 'content' && (
-        <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-6">
+        <div className="bg-white rounded-xl p-6 border border-gray-200 shadow-xs space-y-6">
           <div>
             <h3 className="font-extrabold text-base text-gray-900">সেকশন হেডলাইন ও টেক্সট কনফিগারেশন</h3>
             <p className="text-gray-500 text-xs">গ্রাহকের হোমপেজে প্রদর্শিত মূল শিরোনাম, সাবটাইটেল এবং ব্যাজ ট্যাগ সম্পাদনা করুন।</p>
@@ -693,7 +693,7 @@ export const TrustSectionManager: React.FC = () => {
 
       {/* TAB 3: APPEARANCE & THEME */}
       {activeTab === 'appearance' && (
-        <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-6">
+        <div className="bg-white rounded-xl p-6 border border-gray-200 shadow-xs space-y-6">
           <div>
             <h3 className="font-extrabold text-base text-gray-900">রং, থিম ও ভিজ্যুয়াল স্টাইল</h3>
             <p className="text-gray-500 text-xs">আপনার ব্র্যান্ড আইডেন্টিটির সাথে মিল রেখে সেকশনের ব্যাকগ্রাউন্ড ও কালার প্যালেট নির্বাচন করুন।</p>
@@ -816,7 +816,7 @@ export const TrustSectionManager: React.FC = () => {
 
       {/* TAB 4: LIVE INTERACTIVE PREVIEW */}
       {activeTab === 'preview' && (
-        <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+        <div className="bg-white rounded-xl p-6 border border-gray-200 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
             <div>
               <h3 className="font-extrabold text-base text-gray-900">ইন্টারেক্টিভ লাইভ প্রিভিউ</h3>
@@ -856,7 +856,7 @@ export const TrustSectionManager: React.FC = () => {
           </div>
 
           {/* Viewport Frame */}
-          <div className="p-4 sm:p-6 bg-gray-100 rounded-3xl flex justify-center overflow-x-auto">
+          <div className="p-4 sm:p-6 bg-gray-100 rounded-xl flex justify-center overflow-x-auto">
             <div
               className={`transition-all duration-300 ${
                 previewDevice === 'desktop'

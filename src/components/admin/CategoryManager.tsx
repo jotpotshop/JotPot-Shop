@@ -18,6 +18,8 @@ import {
 import { useShop } from '../../context/ShopContext';
 import { Category } from '../../types';
 import { uploadCategoryIcon, uploadHeroBannerImage, cleanupUnusedR2Asset } from '../../lib/r2Storage';
+import { HeroBannerFrame } from '../HeroBannerFrame';
+import { BannerAspectInfo, evaluateBannerAspect, readImageFileDimensions } from '../../utils/banner';
 import { isImageIconUrl, resolveCategoryIcon } from '../../utils/categoryAssets';
 
 const PRESET_EMOJIS = ['👨', '👩', '📱', '💍', '👟', '👜', '🕶️', '🏠', '💄', '🎁', '⚡', '👕', '👗', '🎮', '🎧', '⌚', '🧸', '📚'];
@@ -37,6 +39,7 @@ export const CategoryManager: React.FC = () => {
   const [catSubcategories, setCatSubcategories] = useState('');
   const [catSubcategoriesBn, setCatSubcategoriesBn] = useState('');
   const [catBannerImage, setCatBannerImage] = useState('');
+  const [catBannerAspect, setCatBannerAspect] = useState<BannerAspectInfo | null>(null);
   const [isUploadingIcon, setIsUploadingIcon] = useState(false);
   const [bannerUploadProgress, setBannerUploadProgress] = useState<number | null>(null);
   const [isSavingCat, setIsSavingCat] = useState(false);
@@ -55,6 +58,7 @@ export const CategoryManager: React.FC = () => {
     setCatSubcategories('New Subcategory 1, New Subcategory 2');
     setCatSubcategoriesBn('সাবক্যাটাগরি ১, সাবক্যাটাগরি ২');
     setCatBannerImage('');
+    setCatBannerAspect(null);
     setEditingCategory(null);
     setShowAddModal(true);
     setStatusMessage(null);
@@ -68,6 +72,7 @@ export const CategoryManager: React.FC = () => {
     setCatSubcategories(c.subcategories.join(', '));
     setCatSubcategoriesBn(c.subcategoriesBn?.join(', ') || '');
     setCatBannerImage(c.bannerImage || '');
+    setCatBannerAspect(null);
     setShowAddModal(true);
     setStatusMessage(null);
   };
@@ -582,39 +587,64 @@ export const CategoryManager: React.FC = () => {
                 </div>
               </div>
 
-              {/* Direct Category Banner Image Upload (No URL) */}
-              <div className="space-y-1.5">
-                <label className="block font-semibold text-[#111827] text-xs">
-                  ক্যাটাগরি ব্যানার ছবি আপলোড (Direct File Upload)
-                </label>
+              {/* Direct Category Banner Image Upload (Uniform 3:1 Full-Image Preview) */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <label className="block font-semibold text-[#111827] text-xs">
+                    ক্যাটাগরি ব্যানার ছবি (3:1 Recommended)
+                  </label>
+                  <span className="text-[10px] text-[#6b7280] font-medium tabular-nums">
+                    ৩:১ ল্যান্ডস্কেপ (1500×500 px)
+                  </span>
+                </div>
                 {catBannerImage ? (
-                  <div className="flex items-center space-x-3 p-2 bg-[#faf9f7] border border-[#e6e3dd] rounded-xl">
-                    <img
-                      src={catBannerImage}
-                      alt="Banner Preview"
-                      referrerPolicy="no-referrer"
-                      className="w-16 h-10 object-cover rounded-lg border border-[#e6e3dd]"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[11px] font-semibold text-[#111827] truncate">ব্যানার ছবি যুক্ত হয়েছে</p>
+                  <div className="space-y-2 p-2.5 bg-[#faf9f7] border border-[#e6e3dd] rounded-xl">
+                    <div className="w-full rounded-lg overflow-hidden border border-[#e6e3dd]">
+                      <HeroBannerFrame
+                        src={catBannerImage}
+                        alt="Category Banner Preview"
+                        tone="light"
+                        onImageMeta={info => setCatBannerAspect(info)}
+                      />
+                    </div>
+                    {catBannerAspect && (
+                      <p
+                        className={`text-[11px] leading-snug ${
+                          catBannerAspect.isRecommended3x1
+                            ? 'text-[#16834A] font-medium'
+                            : 'text-[#b45309] font-medium'
+                        }`}
+                      >
+                        {catBannerAspect.isRecommended3x1
+                          ? `✓ সঠিক অনুপাত: ${catBannerAspect.ratioLabel} (${catBannerAspect.width}×${catBannerAspect.height})`
+                          : `সতর্কতা: ছবির অনুপাত ${catBannerAspect.ratioLabel} (${catBannerAspect.width}×${catBannerAspect.height})। ৩:১ (1500×500 px) অনুপাতের ছবি সুপারিশকৃত। মূল ছবি ক্রপ করা হয়নি — সম্পূর্ণ ছবিটিই দেখাবে।`}
+                      </p>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold text-[#111827]">সম্পূর্ণ ব্যানার ছবি সংযুক্ত হয়েছে</p>
                       <button
                         type="button"
-                        onClick={() => setCatBannerImage('')}
-                        className="text-[10px] text-[#b91c1c] hover:underline font-semibold mt-0.5 cursor-pointer"
+                        onClick={() => {
+                          setCatBannerImage('');
+                          setCatBannerAspect(null);
+                        }}
+                        className="text-[11px] text-[#b91c1c] hover:underline font-semibold cursor-pointer"
                       >
                         ছবি সরান বা পরিবর্তন করুন
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <label className="border-2 border-dashed border-[#e6e3dd] hover:border-[#881337] hover:bg-[#faf9f7] rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors">
+                  <label className="border-2 border-dashed border-[#e6e3dd] hover:border-[#15803d] hover:bg-[#faf9f7] rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors">
                     <Upload className="w-5 h-5 text-gray-400 mb-1" />
                     <span className="text-xs font-semibold text-gray-700 tabular-nums">
                       {bannerUploadProgress !== null
                         ? `ব্যানার আপলোড হচ্ছে (${bannerUploadProgress}%)...`
                         : 'ডিভাইস থেকে ব্যানার নির্বাচন করুন'}
                     </span>
-                    <span className="text-[10px] text-gray-400 mt-0.5">PNG, JPG, WEBP (Cloudflare R2 WebP)</span>
+                    <span className="text-[10px] text-gray-500 mt-0.5 tabular-nums">
+                      Recommended: 3:1 (1500×500 px) · PNG, JPG, WEBP
+                    </span>
                     <input
                       type="file"
                       accept="image/*"
@@ -624,6 +654,10 @@ export const CategoryManager: React.FC = () => {
                         const file = e.target.files?.[0];
                         if (!file) return;
                         const prevBanner = catBannerImage;
+                        const dims = await readImageFileDimensions(file);
+                        if (dims) {
+                          setCatBannerAspect(evaluateBannerAspect(dims.width, dims.height));
+                        }
                         setBannerUploadProgress(10);
                         try {
                           const uploadRes = await uploadHeroBannerImage(

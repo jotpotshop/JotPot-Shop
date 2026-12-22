@@ -64,10 +64,10 @@ export const TrustSection: React.FC<TrustSectionProps> = ({ previewSettings }) =
         };
       case 'rose':
         return {
-          tag: 'text-[#881337] bg-rose-50 border border-rose-200',
-          iconBox: 'text-[#881337] group-hover:bg-[#881337] group-hover:text-white',
+          tag: 'text-[#15803d] bg-[#f0fdf4] border border-[#bbf7d0]',
+          iconBox: 'text-[#15803d] group-hover:bg-[#15803d] group-hover:text-white',
           cardHover: 'hover:border-rose-300',
-          titleHover: 'group-hover:text-[#881337]',
+          titleHover: 'group-hover:text-[#15803d]',
         };
       case 'dark':
       default:
@@ -75,7 +75,7 @@ export const TrustSection: React.FC<TrustSectionProps> = ({ previewSettings }) =
           tag: 'text-[#111827] bg-[#faf9f7] border border-[#e6e3dd]',
           iconBox: 'text-[#111827] group-hover:bg-[#111827] group-hover:text-white',
           cardHover: 'hover:border-gray-400',
-          titleHover: 'group-hover:text-[#881337]',
+          titleHover: 'group-hover:text-[#15803d]',
         };
     }
   };

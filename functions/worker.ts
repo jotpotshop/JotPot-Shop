@@ -1,5 +1,6 @@
 import { handleSteadfastRequest, SteadfastEnv } from '../src/server/steadfastHandler';
 import { handleAiChatRequest, AiChatEnv } from '../src/server/aiChatHandler';
+import { handleImageSearchRequest, ImageSearchEnv } from '../src/server/imageSearchHandler';
 import { handleStorageRequest, StorageEnv } from '../src/server/storageHandler';
 import { handleCouponRequest, CouponHandlerEnv } from '../src/server/couponHandler';
 
@@ -8,6 +9,7 @@ export default {
     request: Request,
     env: SteadfastEnv &
       AiChatEnv &
+      ImageSearchEnv &
       StorageEnv &
       CouponHandlerEnv & { ASSETS?: { fetch: (req: Request) => Promise<Response> } },
     _ctx: any
@@ -22,6 +24,11 @@ export default {
     // Route Private Coupon Validation API requests
     if (url.pathname.startsWith('/api/coupons')) {
       return handleCouponRequest(request, env);
+    }
+
+    // Route AI Visual Product Search API requests
+    if (url.pathname.startsWith('/api/image-search')) {
+      return handleImageSearchRequest(request, env);
     }
 
     // Route AI Chat API requests

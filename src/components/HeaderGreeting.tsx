@@ -70,7 +70,7 @@ export const HeaderGreeting: React.FC = () => {
         title={currentMessage}
       >
         <span
-          className="inline-block w-1.5 h-1.5 rounded-full bg-[#881337] mr-1.5 align-middle shrink-0"
+          className="inline-block w-1.5 h-1.5 rounded-full bg-[#15803d] mr-1.5 align-middle shrink-0"
           aria-hidden="true"
         />
         <span>{currentMessage}</span>

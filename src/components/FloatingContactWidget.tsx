@@ -466,7 +466,7 @@ export const FloatingContactWidget: React.FC = () => {
           {user.isLoggedIn && !isWaitingForHuman && (
             <div className="bg-[#f8f6f2] border-b border-[#e6e3dd] px-3.5 py-1.5 text-[11px] text-gray-600 flex items-center justify-between gap-2 shrink-0">
               <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                <Bot className="w-3.5 h-3.5 text-[#881337] shrink-0" />
+                <Bot className="w-3.5 h-3.5 text-[#15803d] shrink-0" />
                 <span className="truncate">এআই সহকারী (মানুষ নয়) — সরাসরি পণ্যের তথ্য থেকে উত্তর</span>
               </span>
               <button
@@ -483,17 +483,17 @@ export const FloatingContactWidget: React.FC = () => {
           {deliverySettings.chattogramFreeDeliveryOffer && (
             <div className="bg-[#faf9f7] text-[#111827] border-b border-[#e6e3dd] px-3.5 py-2 text-[11px] font-medium flex items-center justify-between shrink-0">
               <span className="flex items-center space-x-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#881337] shrink-0" />
+                <Sparkles className="w-3.5 h-3.5 text-[#15803d] shrink-0" />
                 <span>আজ চট্টগ্রামের জন্য ডেলিভারি চার্জ সম্পূর্ণ ফ্রি</span>
               </span>
-              <span className="bg-[#881337] text-white px-1.5 py-0.5 rounded text-[10px] font-medium">অফার</span>
+              <span className="bg-[#15803d] text-white px-1.5 py-0.5 rounded text-[10px] font-medium">অফার</span>
             </div>
           )}
 
           {/* Mandatory Login Gate for Live Chat */}
           {!user.isLoggedIn ? (
             <div className="p-6 text-center space-y-4 my-auto bg-[#faf9f7]">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-white border border-[#e6e3dd] text-[#881337] flex items-center justify-center">
+              <div className="w-12 h-12 mx-auto rounded-xl bg-white border border-[#e6e3dd] text-[#15803d] flex items-center justify-center">
                 <Lock className="w-5 h-5" />
               </div>
               <div className="space-y-1.5">
@@ -515,7 +515,7 @@ export const FloatingContactWidget: React.FC = () => {
                     setWidgetState('closed');
                     setActiveModal('login');
                   }}
-                  className="w-full py-2.5 min-h-[42px] px-4 bg-[#881337] hover:bg-[#9f1239] text-white font-semibold text-xs rounded-xl transition-colors cursor-pointer flex items-center justify-center space-x-2"
+                  className="w-full py-2.5 min-h-[42px] px-4 bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-xs rounded-xl transition-colors cursor-pointer flex items-center justify-center space-x-2"
                 >
                   <LogIn className="w-4 h-4" />
                   <span>{t('লগইন / রেজিস্টার করুন', 'Login / Register')}</span>
@@ -545,7 +545,7 @@ export const FloatingContactWidget: React.FC = () => {
                     {hasValidHotline && (
                       <a
                         href={`tel:${directPhone}`}
-                        className="ml-1 text-[#881337] font-semibold underline"
+                        className="ml-1 text-[#15803d] font-semibold underline"
                       >
                         জরুরি কল: {rawDirectPhone}
                       </a>
@@ -571,7 +571,7 @@ export const FloatingContactWidget: React.FC = () => {
                 {/* Store Greeting */}
                 <div className="flex flex-col items-start">
                   <div className="flex items-center space-x-1 text-[10px] text-gray-500 font-medium mb-0.5 px-1">
-                    <Bot className="w-3 h-3 text-[#881337]" />
+                    <Bot className="w-3 h-3 text-[#15803d]" />
                     <span>এআই শপিং সহকারী</span>
                   </div>
                   <div className="max-w-[90%] rounded-2xl rounded-bl-xs px-3.5 py-2.5 text-xs bg-white text-[#111827] border border-[#e6e3dd] leading-[1.65]">
@@ -604,7 +604,7 @@ export const FloatingContactWidget: React.FC = () => {
                           ) : msg.isHandoverNotice ? (
                             <UserCheck className="w-3 h-3 text-amber-700" />
                           ) : (
-                            <Bot className="w-3 h-3 text-[#881337]" />
+                            <Bot className="w-3 h-3 text-[#15803d]" />
                           )}
                           <span>
                             {msg.isError
@@ -625,7 +625,7 @@ export const FloatingContactWidget: React.FC = () => {
                       <div
                         className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs whitespace-pre-line leading-[1.65] ${
                           isUser
-                            ? 'bg-[#881337] text-white rounded-br-xs'
+                            ? 'bg-[#15803d] text-white rounded-br-xs'
                             : msg.isError
                             ? 'bg-rose-50 text-rose-950 border border-rose-200 rounded-bl-xs'
                             : msg.isHandoverNotice
@@ -644,7 +644,7 @@ export const FloatingContactWidget: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => handleRetry(lastSentUserText)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-[#881337] font-semibold text-[11px] hover:bg-rose-100 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#bbf7d0] text-[#15803d] font-semibold text-[11px] hover:bg-rose-100 cursor-pointer"
                               >
                                 <RotateCcw className="w-3 h-3" />
                                 <span>পুনরায় চেষ্টা</span>
@@ -688,7 +688,7 @@ export const FloatingContactWidget: React.FC = () => {
                             <div className="min-w-0 flex-1">
                               <span className="font-semibold text-[11px] block truncate">{msg.productName}</span>
                               {msg.productPrice && (
-                                <span className="font-bold text-xs text-[#881337] block tabular-nums">
+                                <span className="font-bold text-xs text-[#9f1239] block tabular-nums">
                                   {formatPrice(msg.productPrice)}
                                 </span>
                               )}
@@ -725,7 +725,7 @@ export const FloatingContactWidget: React.FC = () => {
                                       {sp.nameBn || sp.name}
                                     </p>
                                     <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                      <span className="font-bold text-xs text-[#881337] tabular-nums">
+                                      <span className="font-bold text-xs text-[#9f1239] tabular-nums">
                                         {formatPrice(sp.price)}
                                       </span>
                                       {sp.originalPrice && sp.originalPrice > sp.price && (
@@ -756,9 +756,9 @@ export const FloatingContactWidget: React.FC = () => {
 
                         {/* Confirmed Add-to-Bag Action Card (NEVER auto-mutates bag) */}
                         {proposed && proposedProduct && draft && !dismissedBagIds[msgKey] && (
-                          <div className="mt-2.5 p-2.5 rounded-xl border border-[#881337]/30 bg-[#fdf8f6] space-y-2">
+                          <div className="mt-2.5 p-2.5 rounded-xl border border-[#bbf7d0] bg-[#f0fdf4] space-y-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-[#881337] inline-flex items-center gap-1">
+                              <span className="text-[11px] font-semibold text-[#15803d] inline-flex items-center gap-1">
                                 <ShoppingBag className="w-3.5 h-3.5" />
                                 <span>ব্যাগে যোগ করার আগে নিশ্চিত করুন</span>
                               </span>
@@ -786,7 +786,7 @@ export const FloatingContactWidget: React.FC = () => {
                                 <p className="font-semibold text-[11px] text-[#111827] truncate">
                                   {proposedProduct.nameBn || proposedProduct.name}
                                 </p>
-                                <p className="text-[11px] font-bold text-[#881337] tabular-nums">
+                                <p className="text-[11px] font-bold text-[#9f1239] tabular-nums">
                                   {formatPrice(proposedProduct.price)} × {draft.qty} ={' '}
                                   {formatPrice(proposedProduct.price * draft.qty)}
                                 </p>
@@ -880,7 +880,7 @@ export const FloatingContactWidget: React.FC = () => {
                                     type="button"
                                     disabled={proposedProduct.stock <= 0}
                                     onClick={() => handleConfirmBagAction(msgKey, proposed)}
-                                    className="flex-1 py-1.5 px-3 rounded-lg bg-[#881337] hover:bg-[#9f1239] disabled:opacity-40 text-white font-semibold text-[11px] cursor-pointer inline-flex items-center justify-center gap-1"
+                                    className="flex-1 py-1.5 px-3 rounded-lg bg-[#15803d] hover:bg-[#166534] disabled:opacity-40 text-white font-semibold text-[11px] cursor-pointer inline-flex items-center justify-center gap-1"
                                   >
                                     <ShoppingBag className="w-3.5 h-3.5" />
                                     <span>ব্যাগে যোগ করুন</span>
@@ -935,7 +935,7 @@ export const FloatingContactWidget: React.FC = () => {
                                   setWidgetState('closed');
                                   setActiveModal('checkout');
                                 }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#881337] hover:bg-[#9f1239] text-white font-semibold text-[11px] cursor-pointer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-[11px] cursor-pointer"
                               >
                                 <span>চেকআউটে যান</span>
                                 <ArrowRight className="w-3.5 h-3.5" />
@@ -947,7 +947,7 @@ export const FloatingContactWidget: React.FC = () => {
 
                       <div className="flex items-center space-x-1 px-1 mt-0.5 text-[10px] text-gray-400 tabular-nums">
                         <span>{msg.time}</span>
-                        {isUser && <CheckCheck className="w-3 h-3 text-[#881337]" />}
+                        {isUser && <CheckCheck className="w-3 h-3 text-[#15803d]" />}
                       </div>
                     </div>
                   );
@@ -955,8 +955,8 @@ export const FloatingContactWidget: React.FC = () => {
 
                 {isTyping && (
                   <div className="flex items-center space-x-1.5 bg-white border border-[#e6e3dd] rounded-xl px-3 py-1.5 w-fit text-gray-500 text-[11px]">
-                    <span className="w-1.5 h-1.5 bg-[#881337] rounded-full animate-pulse" />
-                    <span className="w-1.5 h-1.5 bg-[#881337] rounded-full animate-pulse opacity-60" />
+                    <span className="w-1.5 h-1.5 bg-[#15803d] rounded-full" />
+                    <span className="w-1.5 h-1.5 bg-[#15803d] rounded-full opacity-60" />
                     <span className="ml-1">এআই উত্তর তৈরি করছে...</span>
                   </div>
                 )}
@@ -967,7 +967,7 @@ export const FloatingContactWidget: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleRetry(lastFailedMessage)}
-                      className="font-semibold text-[#881337] hover:underline flex items-center space-x-1 cursor-pointer"
+                      className="font-semibold text-[#15803d] hover:underline flex items-center space-x-1 cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>পুনরায় পাঠান</span>
@@ -1042,7 +1042,7 @@ export const FloatingContactWidget: React.FC = () => {
           {/* Panel Header */}
           <div className="flex items-center justify-between pb-2 border-b border-gray-100">
             <div className="flex items-center space-x-2">
-              <Headphones className="w-3.5 h-3.5 text-[#881337]" />
+              <Headphones className="w-3.5 h-3.5 text-[#15803d]" />
               <span className="text-xs font-semibold text-[#111827]">
                 {t('যোগাযোগ ও সহায়তা', 'Contact & Support')}
               </span>
@@ -1067,14 +1067,14 @@ export const FloatingContactWidget: React.FC = () => {
                 className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#faf9f7] hover:bg-gray-100 border border-[#e6e3dd] text-[#111827] font-medium transition-colors cursor-pointer group text-left"
               >
                 <div className="flex items-center space-x-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-[#881337] text-white flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#15803d] text-white flex items-center justify-center shrink-0">
                     {user.isLoggedIn ? <MessageSquare className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center space-x-1.5">
                       <p className="font-semibold text-xs text-[#111827] leading-tight">লাইভ চ্যাট</p>
                       {!user.isLoggedIn && (
-                        <span className="text-[10px] text-[#881337] font-medium">(লগইন)</span>
+                        <span className="text-[10px] text-[#15803d] font-medium">(লগইন)</span>
                       )}
                     </div>
                     <p className="text-[11px] text-gray-500 truncate">

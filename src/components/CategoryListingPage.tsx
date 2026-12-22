@@ -15,6 +15,7 @@ import { getAvailableStock } from '../utils/inventory';
 import { isImageIconUrl, resolveCategoryIcon } from '../utils/categoryAssets';
 import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 import { ProductCard } from './ProductCard';
+import { HeroBannerFrame } from './HeroBannerFrame';
 
 interface CategoryListingPageProps {
   categoryId: string;
@@ -40,6 +41,12 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
   const [localMax, setLocalMax] = useState(urlMax);
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
   const [iconFailed, setIconFailed] = useState(false);
+  const [bannerFailed, setBannerFailed] = useState(false);
+
+  useEffect(() => {
+    setIconFailed(false);
+    setBannerFailed(false);
+  }, [categoryId]);
 
   const gridTopRef = useRef<HTMLDivElement>(null);
 
@@ -240,9 +247,23 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
 
   const resolvedIcon = currentCategoryObj ? resolveCategoryIcon(currentCategoryObj.id, currentCategoryObj.icon) : '';
   const showCategoryImage = Boolean(resolvedIcon && isImageIconUrl(resolvedIcon) && !iconFailed);
+  const categoryBannerUrl = (currentCategoryObj?.bannerImage || '').trim();
+  const showCategoryBanner = Boolean(categoryBannerUrl && !bannerFailed);
 
   return (
     <div className="my-5 sm:my-7">
+      {/* Category Banner — same uniform 3:1 full-image rule (zero cropping) */}
+      {showCategoryBanner && (
+        <div className="mb-4 rounded-xl overflow-hidden border border-[#e6e3dd] bg-white">
+          <HeroBannerFrame
+            src={categoryBannerUrl}
+            alt={pageTitle}
+            tone="light"
+            onImageError={() => setBannerFailed(true)}
+          />
+        </div>
+      )}
+
       {/* Header Banner */}
       <div className="bg-white rounded-2xl border border-[#e6e3dd] p-4 sm:p-6 mb-5">
         {/* Breadcrumb */}
@@ -253,7 +274,7 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
               e.preventDefault();
               navigateTo('/');
             }}
-            className="hover:text-[#881337] font-medium"
+            className="hover:text-[#15803d] font-medium"
           >
             {t('হোম', 'Home')}
           </a>
@@ -331,8 +352,8 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
               onClick={() => updateFilters({ sub: null, page: 1 })}
               className={`px-3.5 py-2 min-h-[36px] rounded-xl text-xs font-medium transition-colors cursor-pointer shrink-0 border ${
                 !urlSub
-                  ? 'bg-[#111827] text-white border-[#111827]'
-                  : 'bg-[#faf9f7] border-[#e6e3dd] text-gray-700 hover:border-gray-400'
+                  ? 'bg-[#15803d] text-white border-[#15803d]'
+                  : 'bg-[#faf9f7] border-[#e6e3dd] text-gray-700 hover:border-[#15803d]/50'
               }`}
             >
               {t('সব সাব-ক্যাটাগরি', 'All')}
@@ -345,10 +366,10 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
                   key={sub}
                   type="button"
                   onClick={() => updateFilters({ sub: active ? null : sub, page: 1 })}
-                  className={`px-3.5 py-2 min-h-[36px] rounded-xl text-xs font-medium transition-colors cursor-pointer shrink-0 border ${
+                  className={`px-3.5 py-2 min-h-[36px] rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 border ${
                     active
-                      ? 'bg-[#111827] text-white border-[#111827]'
-                      : 'bg-[#faf9f7] border-[#e6e3dd] text-gray-700 hover:border-gray-400'
+                      ? 'bg-[#15803d] text-white border-[#15803d]'
+                      : 'bg-[#faf9f7] border-[#e6e3dd] text-gray-700 hover:border-[#15803d]/50'
                   }`}
                 >
                   {label}
@@ -422,7 +443,7 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
                 type="checkbox"
                 checked={urlInStock}
                 onChange={e => updateFilters({ inStock: e.target.checked, page: 1 })}
-                className="accent-[#881337] w-3.5 h-3.5 cursor-pointer"
+                className="accent-[#15803d] w-3.5 h-3.5 cursor-pointer"
               />
               <span className="whitespace-nowrap">{t('শুধু স্টকে আছে', 'In stock')}</span>
             </label>
@@ -432,7 +453,7 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
                 type="button"
                 onClick={handleClearFilters}
                 title={t('ফিল্টার রিসেট', 'Reset filters')}
-                className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[40px] rounded-xl border border-[#e6e3dd] hover:border-[#881337] text-xs font-medium text-[#881337] bg-white cursor-pointer transition-colors shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[40px] rounded-xl border border-[#e6e3dd] hover:border-[#15803d] text-xs font-medium text-[#15803d] bg-white cursor-pointer transition-colors shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">{t('মুছুন', 'Clear')}</span>
@@ -447,7 +468,7 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
 
       {!productsLoaded && productsError ? (
         <div className="bg-white rounded-2xl border border-[#e6e3dd] p-10 text-center">
-          <AlertCircle className="w-8 h-8 text-[#881337] mx-auto mb-3" />
+          <AlertCircle className="w-8 h-8 text-[#b91c1c] mx-auto mb-3" />
           <p className="text-sm font-semibold text-[#111827]">
             {t('পণ্যের তালিকা লোড করতে সমস্যা হয়েছে', 'Failed to load products')}
           </p>
@@ -482,7 +503,7 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
                 e.preventDefault();
                 navigateTo(buildCategoryUrl('all'));
               }}
-              className="px-5 py-2.5 min-h-[40px] bg-[#881337] text-white text-xs font-semibold rounded-xl inline-flex items-center"
+              className="px-5 py-2.5 min-h-[40px] bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold rounded-lg inline-flex items-center"
             >
               {t('সব পণ্য দেখুন', 'All Products')}
             </a>
@@ -572,8 +593,8 @@ export const CategoryListingPage: React.FC<CategoryListingPageProps> = ({ catego
                       onClick={() => handlePageChange(item)}
                       className={`w-10 h-10 rounded-xl border text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
                         item === safePage
-                          ? 'bg-[#111827] text-white border-[#111827]'
-                          : 'bg-white text-[#111827] border-[#e6e3dd] hover:border-gray-400'
+                          ? 'bg-[#15803d] text-white border-[#15803d]'
+                          : 'bg-white text-[#111827] border-[#e6e3dd] hover:border-[#15803d]/50'
                       }`}
                     >
                       {item}

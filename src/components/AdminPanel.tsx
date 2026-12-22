@@ -47,6 +47,8 @@ import {
   Sliders,
   HelpCircle,
   AlertCircle,
+  Menu,
+  PhoneOff,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Product, Order, OrderStatus, CourierPartner, UserRole, NeedTag } from '../types';
@@ -68,7 +70,10 @@ import { OmnichannelChatManager } from './admin/OmnichannelChatManager';
 import { HelpCenterManager } from './admin/HelpCenterManager';
 import { TrustSectionManager } from './admin/TrustSectionManager';
 import { RoleDashboards } from './admin/RoleDashboards';
-import { buildWhatsAppUrl, isValidCustomerPhone } from '../utils/cart';
+import { buildWhatsAppUrl, isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
+import { parseOrderDateToIso } from '../utils/invoice';
+import { getLocalizedProductName, toLocalizedDigits } from '../utils/localize';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import {
   ProductAddModal,
   ProductEditModal,
@@ -82,25 +87,28 @@ const AccessRestrictedCard: React.FC<{
   requiredRole: string;
   moduleName: string;
   onGoBack: () => void;
-}> = ({ role, requiredRole, moduleName, onGoBack }) => (
-  <div className="bg-white rounded-3xl p-8 sm:p-12 border border-rose-200 shadow-xs text-center space-y-4 max-w-lg mx-auto my-12 animate-in fade-in zoom-in-95 duration-200">
-    <div className="w-16 h-16 rounded-3xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto shadow-inner">
-      <Lock className="w-8 h-8" />
+  t: (bn: string, en: string) => string;
+}> = ({ role, requiredRole, moduleName, onGoBack, t }) => (
+  <div className="bg-white rounded-xl p-8 sm:p-10 border border-[#fecaca] text-center space-y-4 max-w-lg mx-auto my-12">
+    <div className="w-12 h-12 rounded-xl bg-[#fef2f2] text-[#b91c1c] flex items-center justify-center mx-auto border border-[#fecaca]">
+      <Lock className="w-6 h-6" />
     </div>
     <div className="space-y-1.5">
-      <h3 className="text-lg font-black text-gray-900">এক্সেস সংরক্ষিত (Access Restricted)</h3>
-      <p className="text-xs text-gray-600 leading-relaxed">
-        <strong>"{moduleName}"</strong> মডিউলে প্রবেশের অনুমতি আপনার বর্তমান রোলে (<strong>{role}</strong>) নেই। এটি শুধুমাত্র <strong>{requiredRole}</strong>-এর জন্য সংরক্ষিত।
+      <h3 className="text-base font-bold text-[#111827]">
+        {t('এক্সেস সংরক্ষিত (Access Restricted)', 'Access Restricted')}
+      </h3>
+      <p className="text-xs text-[#4b5563] leading-relaxed">
+        {t(
+          `"${moduleName}" মডিউলে প্রবেশের অনুমতি আপনার বর্তমান রোলে (${role}) নেই। এটি শুধুমাত্র ${requiredRole}-এর জন্য সংরক্ষিত।`,
+          `Your current role (${role}) does not have access to "${moduleName}". This module is restricted to ${requiredRole}.`
+        )}
       </p>
-    </div>
-    <div className="p-3 bg-rose-50/70 rounded-2xl border border-rose-100 text-[11px] text-rose-800 font-medium">
-      🔒 রোল-বেজড এক্সেস কন্ট্রোল (RBAC) নিরাপত্তা নীতি অনুযায়ী অন্য বিভাগের ডেটা সীমাবদ্ধ রাখা হয়েছে।
     </div>
     <button
       onClick={onGoBack}
-      className="bg-gray-900 hover:bg-black text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-colors shadow-xs"
+      className="bg-[#111827] hover:bg-black text-white text-xs font-semibold px-4 py-2 rounded-lg cursor-pointer transition-colors"
     >
-      আপনার অনুমোদিত ড্যাশবোর্ডে ফিরে যান →
+      {t('ড্যাশবোর্ডে ফিরে যান', 'Back to Dashboard')}
     </button>
   </div>
 );
@@ -228,6 +236,26 @@ export const AdminPanel: React.FC = () => {
       setAdminTab('dashboard');
     }
   }, [currentRole, adminTab]);
+
+  // Mobile Sidebar Drawer & Order Action Confirm Dialog & Customer Details State
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [confirmOrderAction, setConfirmOrderAction] = useState<{
+    order: Order;
+    type: 'confirm' | 'hold' | 'cancel';
+  } | null>(null);
+  const [confirmActionReason, setConfirmActionReason] = useState('');
+  const [confirmActionBusy, setConfirmActionBusy] = useState(false);
+  const [customerSearchQuery, setCustomerSearchQuery] = useState('');
+  const [selectedCustomerKey, setSelectedCustomerKey] = useState<string | null>(null);
+  const [customerNotesMap, setCustomerNotesMap] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('jps_admin_customer_notes_v1');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [customerNoteDraft, setCustomerNoteDraft] = useState('');
 
   // Order Filters & Super Admin Archive / Bulk Soft-Delete
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
@@ -382,28 +410,21 @@ export const AdminPanel: React.FC = () => {
   const totalSales = activeOrders.filter(o => o.status !== 'Cancelled').reduce((sum, o) => sum + o.totalAmount, 0);
   const pendingOrdersCount = activeOrders.filter(o => o.status === 'Pending').length;
   const confirmedOrdersCount = activeOrders.filter(o => o.status === 'Confirmed').length;
-  const processingOrdersCount = activeOrders.filter(o => o.status === 'Processing' || o.status === 'Packed').length;
+  const processingOrdersCount = activeOrders.filter(o => o.status === 'Processing').length;
+  const readyOrdersCount = activeOrders.filter(o => o.status === 'Packed').length;
   const shippedOrdersCount = activeOrders.filter(o => o.status === 'Shipped' || o.status === 'Out for Delivery').length;
   const deliveredOrdersCount = activeOrders.filter(o => o.status === 'Delivered').length;
   const cancelledOrdersCount = activeOrders.filter(o => o.status === 'Cancelled').length;
+  const holdOrdersCount = activeOrders.filter(o => o.status === 'On Hold').length;
   const lowStockProducts = products.filter(p => p.stock <= p.lowStockThreshold);
-
-  const parseOrderDateToIso = (raw?: string): string | null => {
-    if (!raw) return null;
-    // Matches en-GB "dd/mm/yyyy" or ISO "yyyy-mm-dd"
-    const gbMatch = raw.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-    if (gbMatch) return `${gbMatch[3]}-${gbMatch[2]}-${gbMatch[1]}`;
-    const isoMatch = raw.match(/(\d{4}-\d{2}-\d{2})/);
-    if (isoMatch) return isoMatch[1];
-    return null;
-  };
 
   // Filter Active Orders
   const filteredOrders = activeOrders.filter(order => {
     if (orderStatusFilter !== 'all') {
       if (orderStatusFilter === 'pending' && order.status !== 'Pending') return false;
       if (orderStatusFilter === 'confirmed' && order.status !== 'Confirmed') return false;
-      if (orderStatusFilter === 'processing' && order.status !== 'Processing' && order.status !== 'Packed') return false;
+      if (orderStatusFilter === 'processing' && order.status !== 'Processing') return false;
+      if (orderStatusFilter === 'ready' && order.status !== 'Packed') return false;
       if (orderStatusFilter === 'shipped' && order.status !== 'Shipped' && order.status !== 'Out for Delivery') return false;
       if (orderStatusFilter === 'delivered' && order.status !== 'Delivered') return false;
       if (orderStatusFilter === 'hold' && order.status !== 'On Hold') return false;
@@ -419,19 +440,61 @@ export const AdminPanel: React.FC = () => {
       if (orderIso) {
         if (orderDateFrom && orderIso < orderDateFrom) return false;
         if (orderDateTo && orderIso > orderDateTo) return false;
+      } else {
+        return false;
       }
     }
     if (orderSearchQuery.trim()) {
-      const q = orderSearchQuery.toLowerCase();
+      const q = orderSearchQuery.trim().toLowerCase();
       const matchesId = order.id.toLowerCase().includes(q);
-      const matchesCustomer = order.customerName.toLowerCase().includes(q);
-      const matchesPhone = order.phone.includes(q) || (order.alternativePhone && order.alternativePhone.includes(q));
-      const matchesDistrict = order.address.district.toLowerCase().includes(q);
-      const matchesTracking = order.trackingNumber.toLowerCase().includes(q);
+      const matchesCustomer = (order.customerName || '').toLowerCase().includes(q);
+      const matchesPhone =
+        (order.phone || '').includes(q) || Boolean(order.alternativePhone && order.alternativePhone.includes(q));
+      const matchesDistrict = (order.address?.district || '').toLowerCase().includes(q);
+      const matchesTracking = (order.trackingNumber || '').toLowerCase().includes(q);
       return matchesId || matchesCustomer || matchesPhone || matchesDistrict || matchesTracking;
     }
     return true;
   });
+
+  const handleSelectAdminTab = (tab: typeof adminTab) => {
+    setAdminTab(tab);
+    setIsMobileMenuOpen(false);
+  };
+
+  const handleExecuteOrderAction = async () => {
+    if (!confirmOrderAction) return;
+    setConfirmActionBusy(true);
+    try {
+      const { order, type } = confirmOrderAction;
+      const actor = adminUser?.name || currentRole;
+      if (type === 'confirm') {
+        await confirmOrder(order.id, actor);
+        setAdminToast({ message: `অর্ডার #${order.id} কনফার্ম করা হয়েছে।`, type: 'success' });
+      } else if (type === 'hold') {
+        await holdOrder(order.id, confirmActionReason.trim() || `${actor} হোল্ডে রেখেছেন`);
+        setAdminToast({ message: `অর্ডার #${order.id} হোল্ডে রাখা হয়েছে।`, type: 'info' });
+      } else {
+        await cancelOrder(order.id, confirmActionReason.trim() || `${actor} বাতিল করেছেন`);
+        setAdminToast({ message: `অর্ডার #${order.id} বাতিল করা হয়েছে।`, type: 'info' });
+      }
+      setConfirmOrderAction(null);
+      setConfirmActionReason('');
+    } finally {
+      setConfirmActionBusy(false);
+    }
+  };
+
+  const handleSaveCustomerNote = (customerKey: string) => {
+    const next = { ...customerNotesMap, [customerKey]: customerNoteDraft.trim() };
+    setCustomerNotesMap(next);
+    try {
+      localStorage.setItem('jps_admin_customer_notes_v1', JSON.stringify(next));
+      setAdminToast({ message: 'গ্রাহকের অভ্যন্তরীণ নোট সংরক্ষণ করা হয়েছে।', type: 'success' });
+    } catch {
+      setAdminToast({ message: 'ব্রাউজার স্টোরেজে নোট সংরক্ষণ করা যায়নি।', type: 'error' });
+    }
+  };
 
   const handleToggleSelectOrder = (id: string) => {
     setSelectedOrderIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -497,21 +560,108 @@ export const AdminPanel: React.FC = () => {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const roleLabelBn =
+  const fmtNum = (n: number) => toLocalizedDigits(String(n), language);
+
+  const roleLabel =
     currentRole === 'SUPER_ADMIN'
-      ? 'সুপার এডমিন'
+      ? t('সুপার এডমিন', 'Super Admin')
       : currentRole === 'ADMIN'
-      ? 'স্টোর এডমিন'
+      ? t('স্টোর এডমিন', 'Store Admin')
       : currentRole === 'MANAGER'
-      ? 'অপারেশন ম্যানেজার'
-      : 'সাপোর্ট স্টাফ';
+      ? t('অপারেশন ম্যানেজার', 'Operations Manager')
+      : t('সাপোর্ট স্টাফ', 'Support Staff');
+
+  const sidebarNavItems: {
+    key: typeof adminTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+    badgeTone?: 'warn' | 'err';
+  }[] = [
+    { key: 'dashboard', label: t('ড্যাশবোর্ড', 'Dashboard'), icon: TrendingUp },
+    { key: 'orders', label: t('অর্ডার সমূহ', 'Orders'), icon: ShoppingCart, badge: pendingOrdersCount, badgeTone: 'warn' },
+    { key: 'products', label: t('পণ্য তালিকা', 'Products'), icon: Package, badge: products.length },
+    { key: 'inventory', label: t('ইনভেন্টরি', 'Inventory'), icon: AlertTriangle, badge: lowStockProducts.length, badgeTone: 'err' },
+    { key: 'categories', label: t('ক্যাটাগরি', 'Categories'), icon: Layers },
+    { key: 'bundles', label: t('কম্বো বান্ডেল', 'Combo Bundles'), icon: Sparkles },
+    { key: 'occasions', label: t('উপলক্ষ কালেকশন', 'Occasions'), icon: Target },
+    { key: 'customers', label: t('গ্রাহক তালিকা', 'Customers'), icon: Users },
+    { key: 'coupons', label: t('কুপন কোড', 'Coupons'), icon: Tag },
+    { key: 'delivery', label: t('ডেলিভারি চার্জ', 'Delivery Charges'), icon: Truck },
+    { key: 'couriers', label: t('কুরিয়ার সার্ভিস', 'Couriers'), icon: Send },
+    { key: 'livechat', label: t('লাইভ চ্যাট', 'Live Chat'), icon: MessageSquare, badge: unreadChatCount, badgeTone: 'warn' },
+    { key: 'helpcenter', label: t('হেল্প সেন্টার', 'Help Center'), icon: HelpCircle },
+    { key: 'trustsection', label: t('ট্রাস্ট সেকশন', 'Trust Section'), icon: ShieldCheck },
+    { key: 'reports', label: t('রিপোর্ট ও বিক্রয়', 'Reports & Sales'), icon: FileText },
+    { key: 'roles', label: t('রোল ও টিম', 'Roles & Team'), icon: Shield },
+    { key: 'settings', label: t('সেটিংস', 'Settings'), icon: Settings },
+  ];
+
+  const permittedSidebarItems = sidebarNavItems.filter(item =>
+    ROLE_PERMITTED_TABS[currentRole].includes(item.key)
+  );
+
+  const renderSidebarNav = () => (
+    <nav className="space-y-0.5 text-xs font-medium text-[#374151]">
+      {permittedSidebarItems.map(item => {
+        const Icon = item.icon;
+        const isActive = adminTab === item.key;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => handleSelectAdminTab(item.key)}
+            className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between transition-colors cursor-pointer ${
+              isActive
+                ? 'bg-[#15803d] text-white font-semibold'
+                : 'hover:bg-[#f6f5f2] hover:text-[#111827]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate">{item.label}</span>
+            </span>
+            {typeof item.badge === 'number' && item.badge > 0 && (
+              <span
+                className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                  isActive
+                    ? 'text-white/90'
+                    : item.badgeTone === 'err'
+                    ? 'text-[#b91c1c]'
+                    : item.badgeTone === 'warn'
+                    ? 'text-[#b45309]'
+                    : 'text-[#6b7280]'
+                }`}
+              >
+                {fmtNum(item.badge)}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </nav>
+  );
+
+  const openOrderInvoice = (order: Order) => {
+    setSelectedOrderForInvoice(order);
+    setActiveModal('invoice');
+  };
 
   return (
-    <div className="min-h-screen bg-[#faf9f7] p-3 sm:p-6 text-[#111827]">
-      {/* Top Business Control Header */}
-      <div className="max-w-7xl mx-auto bg-white rounded-2xl p-4 sm:px-6 sm:py-4 border border-[#e6e3dd] mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5 min-w-0">
+    <div className="min-h-screen bg-[#faf9f7] text-[#111827] flex flex-col">
+      {/* Slim Clean Admin Top Header */}
+      <header className="sticky top-0 z-30 bg-white border-b border-[#e6e3dd] px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           <button
+            type="button"
+            onClick={() => setIsMobileMenuOpen(true)}
+            aria-label={t('মেনু খুলুন', 'Open menu')}
+            className="lg:hidden p-2 rounded-lg border border-[#e6e3dd] text-[#374151] hover:bg-[#faf9f7] cursor-pointer shrink-0"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setIsAdminView(false);
               if (typeof window !== 'undefined') {
@@ -519,355 +669,118 @@ export const AdminPanel: React.FC = () => {
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }
             }}
-            className="min-h-[38px] p-2.5 bg-[#faf9f7] hover:bg-[#f3f1ed] border border-[#e6e3dd] rounded-xl text-[#374151] hover:text-[#111827] transition-colors cursor-pointer shrink-0"
+            className="p-2 rounded-lg border border-[#e6e3dd] text-[#374151] hover:text-[#111827] hover:bg-[#faf9f7] cursor-pointer shrink-0"
             title={t('গ্রাহক স্টোরে ফিরে যান', 'Back to Storefront')}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           {websiteSettings.logoUrl && (
-            <div className="h-10 max-w-[120px] hidden sm:flex items-center justify-center p-1.5 bg-[#faf9f7] border border-[#e6e3dd] rounded-xl overflow-hidden shrink-0">
-              <img
-                src={websiteSettings.logoUrl}
-                alt={websiteSettings.storeName}
-                referrerPolicy="no-referrer"
-                className="max-h-7 max-w-[100px] object-contain"
-              />
-            </div>
+            <img
+              src={websiteSettings.logoUrl}
+              alt={websiteSettings.storeName || 'Store'}
+              referrerPolicy="no-referrer"
+              className="h-7 max-w-[96px] object-contain hidden sm:block shrink-0"
+            />
           )}
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold text-[#111827] truncate">
-              {websiteSettings.storeName} কন্ট্রোল সেন্টার
+            <h1 className="text-sm font-bold text-[#111827] truncate">
+              {language === 'bn'
+                ? websiteSettings.storeNameBn || websiteSettings.storeName || 'Admin Panel'
+                : websiteSettings.storeName || websiteSettings.storeNameBn || 'Admin Panel'}
             </h1>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#6b7280] mt-0.5 tabular-nums">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#15803d] shrink-0" />
-              <span className="font-semibold text-[#111827]">{adminUser?.name || 'অ্যাডমিন'}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-medium text-[#881337]">{roleLabelBn}</span>
-              <span aria-hidden="true">·</span>
-              <span>অনুমোদিত মডিউল: {ROLE_PERMITTED_TABS[currentRole].length}/{ROLE_PERMITTED_TABS.SUPER_ADMIN.length}টি</span>
-            </div>
+            <p className="text-[11px] text-[#6b7280] truncate hidden sm:block">
+              {adminUser?.name || t('অ্যাডমিন', 'Admin')} · {roleLabel}
+            </p>
           </div>
         </div>
 
-        {/* Action Controls */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Bilingual Switcher in Admin Header */}
+          <LanguageSwitcher variant="circle" />
+
           {hasNewOrderAlert && (
             <button
               type="button"
               onClick={dismissNewOrderAlert}
-              className="min-h-[38px] bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer tabular-nums"
-              title="নতুন অর্ডার এসেছে — ক্লিক করে অ্যালার্ট বন্ধ করুন"
+              className="bg-[#fffbeb] border border-[#fde68a] text-[#92400e] px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer tabular-nums"
+              title={t('নতুন অর্ডার অ্যালার্ট বন্ধ করুন', 'Dismiss new order alert')}
             >
-              <Bell className="w-4 h-4 text-[#881337]" />
-              <span>নতুন অর্ডার ({pendingOrdersCount})</span>
+              <Bell className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {t('নতুন', 'New')} ({fmtNum(pendingOrdersCount)})
+              </span>
             </button>
           )}
-
           {hasPermission('products', 'create') && (
             <button
+              type="button"
               onClick={() => setShowAddProductModal(true)}
-              className="min-h-[38px] bg-[#881337] hover:bg-[#6d0f2c] text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              className="bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
             >
-              <Plus className="w-4 h-4" />
-              <span>{t('নতুন পণ্য যোগ', 'Add Product')}</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('নতুন পণ্য', 'Add Product')}</span>
             </button>
           )}
-
           {hasPermission('orders', 'export') && (
             <button
+              type="button"
               onClick={handleExportCSV}
-              className="min-h-[38px] bg-[#111827] hover:bg-black text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-              title={t('সব অর্ডার এক্সপোর্ট করুন', 'Export Orders CSV')}
+              className="bg-white hover:bg-[#faf9f7] border border-[#e6e3dd] text-[#111827] text-xs font-semibold px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              title={t('অর্ডার CSV এক্সপোর্ট', 'Export Orders CSV')}
             >
-              <Download className="w-4 h-4" />
-              <span>CSV এক্সপোর্ট</span>
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">CSV</span>
             </button>
           )}
         </div>
-      </div>
+      </header>
 
-      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-6">
-        {/* Left Sidebar Menu tailored by User Role */}
-        <aside className="md:col-span-3 bg-white rounded-2xl p-3 border border-[#e6e3dd] h-fit space-y-1 text-xs font-semibold text-[#374151]">
-          <div className="px-3 py-2.5 mb-2 rounded-xl bg-[#faf9f7] border border-[#e6e3dd] flex items-center justify-between">
-            <div>
-              <span className="text-[10px] text-[#6b7280] block">বর্তমান রোল</span>
-              <span className="text-xs font-bold text-[#111827]">{roleLabelBn}</span>
-            </div>
-            <span className="text-[10px] font-mono text-[#6b7280]">
-              {currentRole}
-            </span>
-          </div>
-
-          {/* 1. Dashboard Overview */}
-          <button
-            onClick={() => setAdminTab('dashboard')}
-            className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-              adminTab === 'dashboard' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-            }`}
-          >
-            <TrendingUp className="w-4 h-4 shrink-0" />
-            <span className="truncate">
-              {currentRole === 'STAFF'
-                ? t('স্টাফ ড্যাশবোর্ড', 'Staff Dashboard')
-                : currentRole === 'MANAGER'
-                ? t('ম্যানেজার ড্যাশবোর্ড', 'Manager Dashboard')
-                : currentRole === 'ADMIN'
-                ? t('এডমিন ড্যাশবোর্ড', 'Admin Dashboard')
-                : t('সুপার এডমিন ড্যাশবোর্ড', 'Executive Dashboard')}
-            </span>
-          </button>
-
-          {/* 2. Orders & Call Verification Hub */}
-          <button
-            onClick={() => setAdminTab('orders')}
-            className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
-              adminTab === 'orders' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <ShoppingCart className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('অর্ডার ও কল হাব', 'Orders & Call Hub')}</span>
-            </div>
-            {pendingOrdersCount > 0 && (
-              <span
-                className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                  adminTab === 'orders' ? 'text-[#fb7185]' : 'text-[#881337]'
-                }`}
+      {/* Mobile Sidebar Drawer */}
+      {isMobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 lg:hidden bg-black/45 flex"
+          onClick={e => {
+            if (e.target === e.currentTarget) setIsMobileMenuOpen(false);
+          }}
+        >
+          <aside className="w-64 max-w-[82vw] bg-white h-full border-r border-[#e6e3dd] p-4 flex flex-col gap-3 overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[#f0ede7]">
+              <div>
+                <p className="text-xs font-bold text-[#111827]">{websiteSettings.storeName || 'Admin'}</p>
+                <p className="text-[11px] text-[#6b7280]">{roleLabel}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMobileMenuOpen(false)}
+                aria-label={t('মেনু বন্ধ করুন', 'Close menu')}
+                className="p-1.5 text-[#6b7280] hover:text-[#111827] rounded-lg cursor-pointer"
               >
-                {pendingOrdersCount}
-              </span>
-            )}
-          </button>
-
-          {/* 3. Omnichannel Customer Live Chat */}
-          <button
-            onClick={() => setAdminTab('livechat')}
-            className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
-              adminTab === 'livechat' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <MessageSquare className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('লাইভ চ্যাট ইনবক্স', 'Customer Chat Inbox')}</span>
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            {unreadChatCount > 0 && (
-              <span className="text-[11px] font-bold tabular-nums text-[#881337] shrink-0">
-                {unreadChatCount}
-              </span>
-            )}
-          </button>
+            {renderSidebarNav()}
+          </aside>
+        </div>
+      )}
 
-          {/* 4. Couriers Logistics */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('couriers') && (
-            <button
-              onClick={() => setAdminTab('couriers')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'couriers' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <Truck className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('কুরিয়ার ও চালান', 'Courier Logistics')}</span>
-            </button>
-          )}
-
-          {/* 5. Products Catalog */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('products') && (
-            <button
-              onClick={() => setAdminTab('products')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
-                adminTab === 'products' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Package className="w-4 h-4 shrink-0" />
-                <span className="truncate">{t('পণ্য তালিকা ও স্টক', 'Products Catalog')}</span>
-              </div>
-              <span className="text-[11px] opacity-60 font-mono tabular-nums shrink-0">{products.length}</span>
-            </button>
-          )}
-
-          {/* 6. Inventory Low Stock Alerts */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('inventory') && (
-            <button
-              onClick={() => setAdminTab('inventory')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
-                adminTab === 'inventory' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span className="truncate">{t('লো স্টক সতর্কবার্তা', 'Low Stock Alerts')}</span>
-              </div>
-              {lowStockProducts.length > 0 && (
-                <span className={`text-[11px] font-bold tabular-nums shrink-0 ${adminTab === 'inventory' ? 'text-[#fb7185]' : 'text-[#b91c1c]'}`}>
-                  {lowStockProducts.length}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* 7. Categories */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('categories') && (
-            <button
-              onClick={() => setAdminTab('categories')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'categories' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <Layers className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('ক্যাটাগরি ও ব্র্যান্ডস', 'Categories & Brands')}</span>
-            </button>
-          )}
-
-          {/* 7b. Complete The Look (Combo Bundles) */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('bundles') && (
-            <button
-              onClick={() => setAdminTab('bundles')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'bundles' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('কম্বো বান্ডেল', 'Combo Bundles')}</span>
-            </button>
-          )}
-
-          {/* 7c. Occasions & Need Collections */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('occasions') && (
-            <button
-              onClick={() => setAdminTab('occasions')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'occasions' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <Target className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('উপলক্ষ কালেকশন', 'Occasions & Needs')}</span>
-            </button>
-          )}
-
-          {/* 8. Customers Directory */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('customers') && (
-            <button
-              onClick={() => setAdminTab('customers')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'customers' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <Users className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('গ্রাহক ডিরেক্টরি', 'Customers Directory')}</span>
-            </button>
-          )}
-
-          {/* 9. Coupons & Discounts */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('coupons') && (
-            <button
-              onClick={() => setAdminTab('coupons')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'coupons' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <Tag className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('কুপন ও ডিসকাউন্ট', 'Coupons & Deals')}</span>
-            </button>
-          )}
-
-          {/* 10. Delivery & Chattogram Offer */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('delivery') && (
-            <button
-              onClick={() => setAdminTab('delivery')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
-                adminTab === 'delivery' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Truck className="w-4 h-4 shrink-0" />
-                <span className="truncate">{t('ডেলিভারি চার্জ ও অফার', 'Delivery Policies')}</span>
-              </div>
-              {deliverySettings.chattogramFreeDeliveryOffer && (
-                <span className="text-[10px] font-bold text-[#15803d] shrink-0">চালু</span>
-              )}
-            </button>
-          )}
-
-          {/* 11. Reports */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('reports') && (
-            <button
-              onClick={() => setAdminTab('reports')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'reports' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <FileText className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('বিক্রয় ও রিপোর্ট', 'Sales & Reports')}</span>
-            </button>
-          )}
-
-          {/* 11b. Customer Support & Help Center */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('helpcenter') && (
-            <button
-              onClick={() => setAdminTab('helpcenter')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'helpcenter' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <HelpCircle className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('হেল্প সেন্টার ও FAQ', 'Help Center & FAQ')}</span>
-            </button>
-          )}
-
-          {/* 11c. Section Management */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('trustsection') && (
-            <button
-              onClick={() => setAdminTab('trustsection')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'trustsection' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('নিশ্চিন্ত কেনাকাটা সেকশন', 'Trust Section Editor')}</span>
-            </button>
-          )}
-
-          {/* 12. RBAC Roles & Team Matrix */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('roles') && (
-            <button
-              onClick={() => setAdminTab('roles')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'roles' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('রোল ও পারমিশন', 'Roles & RBAC')}</span>
-            </button>
-          )}
-
-          {/* 13. All Business & Payment Settings */}
-          {ROLE_PERMITTED_TABS[currentRole].includes('settings') && (
-            <button
-              onClick={() => setAdminTab('settings')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
-                adminTab === 'settings' ? 'bg-[#111827] text-white' : 'hover:bg-[#faf9f7] hover:text-[#111827]'
-              }`}
-            >
-              <Settings className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t('বিজনেস ও পেমেন্ট সেটিংস', 'Business Settings')}</span>
-            </button>
-          )}
+      {/* Main Desktop Layout: Fixed-Width Sidebar + Flexible Content */}
+      <div className="flex-1 flex max-w-[1440px] w-full mx-auto">
+        <aside className="hidden lg:block w-60 shrink-0 bg-white border-r border-[#e6e3dd] p-3.5">
+          <div className="px-3 py-2 mb-3 rounded-lg bg-[#faf9f7] border border-[#e6e3dd]">
+            <span className="text-[10px] text-[#6b7280] block">{t('বর্তমান ভূমিকা', 'Current Role')}</span>
+            <span className="text-xs font-bold text-[#111827]">{roleLabel}</span>
+          </div>
+          {renderSidebarNav()}
         </aside>
 
-        {/* Right Dynamic Tab Content */}
-        <div className="md:col-span-9 space-y-6">
+        <main className="flex-1 min-w-0 p-3 sm:p-6 space-y-5">
           {!ROLE_PERMITTED_TABS[currentRole].includes(adminTab) ? (
             <AccessRestrictedCard
               role={currentRole}
-              requiredRole={
-                adminTab === 'roles'
-                  ? 'SUPER_ADMIN'
-                  : 'ADMIN / SUPER_ADMIN'
-              }
+              requiredRole={adminTab === 'roles' ? 'SUPER_ADMIN' : 'ADMIN / SUPER_ADMIN'}
               moduleName={adminTab.toUpperCase()}
               onGoBack={() => setAdminTab('dashboard')}
+              t={t}
             />
           ) : (
             <>
@@ -878,530 +791,474 @@ export const AdminPanel: React.FC = () => {
                   onCallOrder={setOrderForCall}
                   onCourierDispatch={setOrderForCourier}
                   onEditOrder={setOrderForEdit}
+                  onViewOrder={setSelectedOrderForDetails}
+                  onOpenInvoice={openOrderInvoice}
                 />
               )}
 
-              {/* TAB 2: ORDERS & CONFIRMATION SYSTEM */}
+              {/* TAB 2: ORDERS MANAGEMENT */}
               {adminTab === 'orders' && (
             <div className="space-y-4">
-              {/* Live Order KPI Dashboard */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 tabular-nums">
-                {[
-                  { label: 'মোট অ্যাক্টিভ', value: activeOrders.length, cls: 'bg-white border-[#e6e3dd] text-[#111827]' },
-                  { label: 'নতুন (Pending)', value: pendingOrdersCount, cls: 'bg-amber-50 border-amber-200 text-amber-900' },
-                  { label: 'কনফার্মড', value: confirmedOrdersCount, cls: 'bg-[#f0fdf4] border-[#bbf7d0] text-[#15803d]' },
-                  { label: 'প্রসেসিং/প্যাকড', value: processingOrdersCount, cls: 'bg-white border-[#e6e3dd] text-[#111827]' },
-                  { label: 'শিপড', value: shippedOrdersCount, cls: 'bg-white border-[#e6e3dd] text-[#111827]' },
-                  { label: 'ডেলিভার্ড', value: deliveredOrdersCount, cls: 'bg-[#f0fdf4] border-[#bbf7d0] text-[#15803d]' },
-                  { label: 'বাতিল', value: cancelledOrdersCount, cls: 'bg-rose-50 border-rose-200 text-[#881337]' },
-                ].map(card => (
-                  <div key={card.label} className={`rounded-2xl border px-3.5 py-2.5 ${card.cls}`}>
-                    <span className="text-[10px] font-semibold opacity-80 block truncate">{card.label}</span>
-                    <span className="text-lg font-extrabold leading-tight">{card.value}</span>
-                  </div>
-                ))}
-              </div>
+              {/* Compact Summary Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#e6e3dd]">
+                <div>
+                  <h2 className="text-lg font-bold text-[#111827]">{t('অর্ডার ব্যবস্থাপনা', 'Order Management')}</h2>
+                  <p className="text-xs text-[#6b7280] tabular-nums">
+                    {t('সক্রিয়:', 'Active:')} {fmtNum(activeOrders.length)} · {t('নতুন:', 'Pending:')} {fmtNum(pendingOrdersCount)} · {t('কনফার্মড:', 'Confirmed:')} {fmtNum(confirmedOrdersCount)} · {t('প্রস্তুত:', 'Ready:')} {fmtNum(readyOrdersCount)} · {t('ডেলিভার্ড:', 'Delivered:')} {fmtNum(deliveredOrdersCount)} · {t('বাতিল:', 'Cancelled:')} {fmtNum(cancelledOrdersCount)}
+                  </p>
+                </div>
 
-              {/* Active vs Super Admin Archive Toggle */}
-              {isSuperAdminRole && (
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl p-2.5 border border-[#e6e3dd] text-xs">
-                  <div className="flex items-center gap-2">
+                {isSuperAdminRole && (
+                  <div className="inline-flex items-center rounded-lg border border-[#e6e3dd] bg-white p-0.5 text-xs font-semibold">
                     <button
                       type="button"
                       onClick={() => setOrderViewMode('active')}
-                      className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-colors ${
+                      className={`px-3 py-1.5 rounded-md cursor-pointer transition-colors ${
                         orderViewMode === 'active'
-                          ? 'bg-[#111827] text-white'
-                          : 'bg-[#faf9f7] text-gray-700 hover:bg-gray-100'
+                          ? 'bg-[#15803d] text-white'
+                          : 'text-[#374151] hover:bg-[#faf9f7]'
                       }`}
                     >
-                      সক্রিয় অর্ডার ({activeOrders.length})
+                      {t('সক্রিয়', 'Active')} ({fmtNum(activeOrders.length)})
                     </button>
                     <button
                       type="button"
                       onClick={() => setOrderViewMode('archive')}
-                      className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-colors ${
+                      className={`px-3 py-1.5 rounded-md cursor-pointer transition-colors ${
                         orderViewMode === 'archive'
-                          ? 'bg-[#881337] text-white'
-                          : 'bg-[#faf9f7] text-[#881337] hover:bg-rose-50'
+                          ? 'bg-[#111827] text-white'
+                          : 'text-[#374151] hover:bg-[#faf9f7]'
                       }`}
                     >
-                      আর্কাইভ ও অডিট লগ ({archivedOrdersCount})
+                      {t('আর্কাইভ', 'Archive')} ({fmtNum(archivedOrdersCount)})
                     </button>
                   </div>
-
-                  {archivedOrdersCount > 0 && orderViewMode === 'active' && (
-                    <span className="text-[11px] text-gray-500 px-2">
-                      {archivedOrdersCount}টি আর্কাইভ অর্ডার রিপোর্ট ও তালিকা থেকে বাদ রাখা হয়েছে।
-                    </span>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
 
               {orderViewMode === 'archive' && isSuperAdminRole ? (
                 <OrderArchivePanel />
               ) : (
-              <>
-              {/* Order Status Filters & Search Bar */}
-              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-gray-200 shadow-xs space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-extrabold text-base text-gray-900">
-                      {t('অর্ডার কনফার্মেশন ও ডেলিভারি হাব', 'Order Confirmation & Fulfillment')}
-                    </h3>
-                    <p className="text-xs text-gray-500">
-                      বিস্তারিত ভিউ, সরাসরি কল, WhatsApp, স্ট্যাটাস ও কুরিয়ার ডিসপ্যাচ ম্যানেজমেন্ট
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                    <div className="relative w-full sm:w-72">
-                      <Search className="w-4 h-4 text-[#6b7280] absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={orderSearchQuery}
-                        onChange={e => setOrderSearchQuery(e.target.value)}
-                        placeholder={t('আইডি, নাম, ফোন বা জেলা দিয়ে খুঁজুন...', 'Search ID, name, phone, district...')}
-                        className="w-full min-h-[38px] bg-[#faf9f7] border border-[#e6e3dd] rounded-xl pl-9 pr-3 py-2 text-xs text-[#111827] focus:bg-white focus:border-[#881337] focus:outline-hidden"
-                      />
+                <>
+                  {/* Filters Card */}
+                  <div className="bg-white rounded-xl p-4 border border-[#e6e3dd] space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
+                      <div className="relative lg:col-span-2">
+                        <Search className="w-3.5 h-3.5 text-[#9ca3af] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={orderSearchQuery}
+                          onChange={e => setOrderSearchQuery(e.target.value)}
+                          placeholder={t('অর্ডার #, নাম, মোবাইল বা জেলা...', 'Order #, name, phone or district...')}
+                          className="w-full min-h-[36px] bg-[#faf9f7] border border-[#e6e3dd] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#111827] focus:bg-white focus:border-[#15803d] focus:outline-none"
+                        />
+                      </div>
+                      <select
+                        value={orderPaymentFilter}
+                        onChange={e => setOrderPaymentFilter(e.target.value)}
+                        className="min-h-[36px] bg-[#faf9f7] border border-[#e6e3dd] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#111827]"
+                      >
+                        <option value="all">{t('সব পেমেন্ট স্ট্যাটাস', 'All Payment Status')}</option>
+                        <option value="Pending">{t('Pending (বাকি)', 'Pending')}</option>
+                        <option value="Paid">{t('Paid (পরিশোধিত)', 'Paid')}</option>
+                      </select>
+                      <select
+                        value={orderCourierFilter}
+                        onChange={e => setOrderCourierFilter(e.target.value)}
+                        className="min-h-[36px] bg-[#faf9f7] border border-[#e6e3dd] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#111827]"
+                      >
+                        <option value="all">{t('সব ডেলিভারি স্ট্যাটাস', 'All Delivery Status')}</option>
+                        <option value="Unassigned">{t('কুরিয়ার এসাইন হয়নি', 'Unassigned')}</option>
+                        <option value="Pending Pickup">Pending Pickup</option>
+                        <option value="In Transit">In Transit</option>
+                        <option value="Out for Delivery">Out for Delivery</option>
+                        <option value="Delivered">Delivered</option>
+                        <option value="Returned">Returned</option>
+                      </select>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="date"
+                          value={orderDateFrom}
+                          onChange={e => setOrderDateFrom(e.target.value)}
+                          title={t('শুরুর তারিখ', 'From date')}
+                          className="min-h-[36px] bg-[#faf9f7] border border-[#e6e3dd] rounded-lg px-2 py-1 text-[11px] text-[#111827] w-full"
+                        />
+                        <input
+                          type="date"
+                          value={orderDateTo}
+                          onChange={e => setOrderDateTo(e.target.value)}
+                          title={t('শেষ তারিখ', 'To date')}
+                          className="min-h-[36px] bg-[#faf9f7] border border-[#e6e3dd] rounded-lg px-2 py-1 text-[11px] text-[#111827] w-full"
+                        />
+                      </div>
                     </div>
-                  </div>
-                </div>
 
-                {/* Extra Filters: Payment, Courier, Date Range */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  <select
-                    value={orderPaymentFilter}
-                    onChange={e => setOrderPaymentFilter(e.target.value)}
-                    className="bg-[#faf9f7] border border-[#e6e3dd] rounded-xl px-2.5 py-2 text-xs font-semibold text-[#111827]"
-                  >
-                    <option value="all">সব পেমেন্ট স্ট্যাটাস</option>
-                    <option value="Pending">Pending (বাকি/যাচাই বাকি)</option>
-                    <option value="Paid">Paid (পরিশোধিত)</option>
-                  </select>
-                  <select
-                    value={orderCourierFilter}
-                    onChange={e => setOrderCourierFilter(e.target.value)}
-                    className="bg-[#faf9f7] border border-[#e6e3dd] rounded-xl px-2.5 py-2 text-xs font-semibold text-[#111827]"
-                  >
-                    <option value="all">সব কুরিয়ার স্ট্যাটাস</option>
-                    <option value="Unassigned">কুরিয়ার এসাইন হয়নি</option>
-                    <option value="Pending Pickup">Pending Pickup</option>
-                    <option value="In Transit">In Transit</option>
-                    <option value="Out for Delivery">Out for Delivery</option>
-                    <option value="Delivered">Delivered</option>
-                    <option value="Returned">Returned</option>
-                  </select>
-                  <input
-                    type="date"
-                    value={orderDateFrom}
-                    onChange={e => setOrderDateFrom(e.target.value)}
-                    title="শুরুর তারিখ"
-                    className="bg-[#faf9f7] border border-[#e6e3dd] rounded-xl px-2.5 py-2 text-xs text-[#111827]"
-                  />
-                  <input
-                    type="date"
-                    value={orderDateTo}
-                    onChange={e => setOrderDateTo(e.target.value)}
-                    title="শেষ তারিখ"
-                    className="bg-[#faf9f7] border border-[#e6e3dd] rounded-xl px-2.5 py-2 text-xs text-[#111827]"
-                  />
-                </div>
-
-                {/* Bulk Selection Bar (Super Admin only) */}
-                {isSuperAdminRole && selectedOrderIds.length > 0 && (
-                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-[#881337]">
-                      {selectedOrderIds.length}টি অর্ডার নির্বাচিত
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrderIds([])}
-                        className="bg-white border border-[#e6e3dd] text-gray-700 font-semibold px-3 py-1.5 rounded-lg cursor-pointer"
-                      >
-                        বাতিল
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBulkDeleteReason('');
-                          setBulkDeleteConfirmCheck(false);
-                          setShowBulkDeleteOrdersModal(true);
-                        }}
-                        className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-bold px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>নির্বাচিত অর্ডার আর্কাইভে সরান</span>
-                      </button>
+                    {/* Status Tabs */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs font-medium">
+                      {[
+                        { key: 'all', label: t('সব', 'All'), count: activeOrders.length },
+                        { key: 'pending', label: t('নতুন / Pending', 'Pending'), count: pendingOrdersCount },
+                        { key: 'confirmed', label: t('কনফার্মড', 'Confirmed'), count: confirmedOrdersCount },
+                        { key: 'processing', label: t('প্রসেসিং', 'Processing'), count: processingOrdersCount },
+                        { key: 'ready', label: t('ডিসপ্যাচে প্রস্তুত', 'Packed'), count: readyOrdersCount },
+                        { key: 'shipped', label: t('শিপড', 'Shipped'), count: shippedOrdersCount },
+                        { key: 'delivered', label: t('ডেলিভার্ড', 'Delivered'), count: deliveredOrdersCount },
+                        { key: 'hold', label: t('হোল্ড', 'On Hold'), count: holdOrdersCount },
+                        { key: 'cancelled', label: t('বাতিল', 'Cancelled'), count: cancelledOrdersCount },
+                      ].map(tab => (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => setOrderStatusFilter(tab.key)}
+                          className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
+                            orderStatusFilter === tab.key
+                              ? 'bg-[#15803d] text-white font-semibold'
+                              : 'bg-[#faf9f7] border border-[#e6e3dd] text-[#374151] hover:bg-[#f0ede7]'
+                          }`}
+                        >
+                          {tab.label} ({fmtNum(tab.count)})
+                        </button>
+                      ))}
                     </div>
-                  </div>
-                )}
 
-                {/* Status Badges Filter Bar */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-bold scrollbar-none">
-                  {[
-                    { key: 'all', label: 'সব অর্ডার', count: activeOrders.length },
-                    { key: 'pending', label: 'নতুন (Pending)', count: pendingOrdersCount },
-                    { key: 'confirmed', label: 'কনফার্মড', count: confirmedOrdersCount },
-                    { key: 'processing', label: 'প্রসেসিং / প্যাকড', count: processingOrdersCount },
-                    { key: 'shipped', label: 'শিপড', count: shippedOrdersCount },
-                    { key: 'delivered', label: 'ডেলিভার্ড', count: deliveredOrdersCount },
-                    { key: 'hold', label: 'হোল্ডে আছে', count: activeOrders.filter(o => o.status === 'On Hold').length },
-                    { key: 'cancelled', label: 'বাতিল', count: cancelledOrdersCount },
-                  ].map(tab => (
-                    <button
-                      key={tab.key}
-                      onClick={() => setOrderStatusFilter(tab.key)}
-                      className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-colors cursor-pointer flex items-center space-x-1.5 ${
-                        orderStatusFilter === tab.key
-                          ? 'bg-gray-900 text-white shadow-xs'
-                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/10">
-                        {tab.count}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Order Cards List */}
-              <div className="space-y-3.5">
-                {filteredOrders.length === 0 ? (
-                  <div className="bg-white rounded-3xl p-12 text-center border border-gray-200">
-                    <ShoppingCart className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                    <p className="font-bold text-gray-700">কোনো অর্ডার পাওয়া যায়নি</p>
-                    <p className="text-xs text-gray-400 mt-1">অন্য কোনো ফিল্টার বা অনুসন্ধান শব্দ ব্যবহার করুন</p>
-                  </div>
-                ) : (
-                  filteredOrders.map(order => {
-                    const isNewPending = order.status === 'Pending';
-                    const isConfirmed = order.status === 'Confirmed';
-                    const isShipped = order.status === 'Shipped';
-                    const isDelivered = order.status === 'Delivered';
-
-                    return (
-                      <div
-                        key={order.id}
-                        className={`bg-white rounded-3xl p-5 border transition-all shadow-xs space-y-4 ${
-                          isNewPending
-                            ? 'border-amber-300 ring-2 ring-amber-400/20 bg-amber-50/10'
-                            : 'border-gray-200'
-                        }`}
-                      >
-                        {/* Order Header Row */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-gray-100 gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {isSuperAdminRole && (
-                              <input
-                                type="checkbox"
-                                checked={selectedOrderIds.includes(order.id)}
-                                onChange={() => handleToggleSelectOrder(order.id)}
-                                aria-label={`অর্ডার ${order.id} নির্বাচন করুন`}
-                                className="w-4 h-4 accent-[#881337] cursor-pointer"
-                              />
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedOrderForDetails(order)}
-                              className="font-mono text-sm font-black text-gray-900 bg-gray-100 hover:bg-[#881337] hover:text-white px-2.5 py-1 rounded-xl cursor-pointer transition-colors"
-                            >
-                              #{order.id}
-                            </button>
-                            <span
-                              className={`text-[10px] font-bold px-2.5 py-0.5 rounded-md uppercase ${
-                                order.status === 'Pending'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : order.status === 'Confirmed'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : order.status === 'Shipped'
-                                  ? 'bg-blue-100 text-blue-800'
-                                  : order.status === 'Delivered'
-                                  ? 'bg-purple-100 text-purple-800'
-                                  : order.status === 'On Hold'
-                                  ? 'bg-orange-100 text-orange-800'
-                                  : 'bg-rose-100 text-rose-800'
-                              }`}
-                            >
-                              {order.status === 'Pending' ? 'নতুন (New Order)' : order.status}
-                            </span>
-
-                            {order.orderSource && (
-                              <span className="text-[10px] font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
-                                Source: {order.orderSource}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center space-x-3 text-xs text-gray-500">
-                            <span className="font-mono">{order.orderDate}</span>
-                            <span className="font-extrabold text-sm text-rose-600">
-                              {formatPrice(order.totalAmount)}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Order Details Grid */}
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 text-xs">
-                          {/* Customer & Address Info (4 cols) */}
-                          <div className="sm:col-span-4 space-y-1.5">
-                            <div className="flex items-center space-x-1.5">
-                              <span className="font-bold text-gray-900 text-sm">{order.customerName}</span>
-                            </div>
-
-                            <div className="space-y-0.5 font-mono text-xs tabular-nums">
-                              <div className="flex items-center gap-1.5 text-[#111827] font-semibold">
-                                <Phone className="w-3.5 h-3.5 text-[#6b7280] shrink-0" />
-                                <span>{order.phone}</span>
-                              </div>
-                              {order.alternativePhone && (
-                                <div className="text-[#6b7280] text-[11px] pl-5">
-                                  <span>Alt: {order.alternativePhone}</span>
-                                </div>
-                              )}
-                            </div>
-
-                            <p className="text-[#4b5563] leading-relaxed text-[11px] pt-1">
-                              <strong className="text-[#111827]">{order.address.district}</strong> · {order.address.area}
-                              <br />
-                              <span className="text-[#6b7280]">{order.address.fullAddress}</span>
-                            </p>
-
-                            {/* Customer Note */}
-                            {order.customerNote && (
-                              <div className="bg-[#faf9f7] text-[#374151] border border-[#e6e3dd] p-2.5 rounded-xl text-[11px] mt-1">
-                                <strong>গ্রাহকের নোট:</strong> "{order.customerNote}"
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Ordered Products (5 cols) */}
-                          <div className="sm:col-span-5 space-y-2 bg-gray-50 p-3 rounded-2xl border border-gray-100">
-                            <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">
-                              পণ্যসমূহ ({order.items.length} items):
-                            </span>
-
-                            <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
-                              {order.items.map((item, idx) => (
-                                <div key={idx} className="flex items-center justify-between text-[11px]">
-                                  <div className="flex items-center space-x-2 truncate">
-                                    <span className="font-bold text-gray-800 shrink-0">{item.quantity}x</span>
-                                    <span className="truncate text-gray-700">{item.product.name}</span>
-                                    {item.selectedSize && (
-                                      <span className="bg-gray-200 px-1 rounded text-[10px] shrink-0 font-mono">
-                                        {item.selectedSize}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="font-bold text-gray-900 shrink-0 font-mono">
-                                    {formatPrice(item.product.price * item.quantity)}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className="pt-2 border-t border-gray-200 flex items-center justify-between text-[11px] text-gray-600">
-                              <span>পেমেন্ট: <strong className="uppercase">{order.paymentMethod}</strong> ({order.paymentStatus})</span>
-                              <span>ডেলিভারি ফি: <strong>৳{order.deliveryFee}</strong></span>
-                            </div>
-
-                            {/* Personal Send Money Transaction Details */}
-                            {order.paymentDetails && (
-                              <div className="mt-1.5 p-2 rounded-xl bg-pink-50 border border-pink-200 text-[10px] text-pink-950 space-y-1">
-                                <div className="flex items-center justify-between font-bold">
-                                  <span>{order.paymentDetails.accountType || 'Personal'} সেন্ড মানি যাচাই:</span>
-                                  <span className="font-mono text-pink-700 font-bold">{order.paymentDetails.senderNumber}</span>
-                                </div>
-                                {order.paymentDetails.trxId && (
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-gray-500">TrxID:</span>
-                                    <span className="font-mono font-black text-gray-900 bg-white px-1.5 py-0.5 rounded border border-pink-200">
-                                      {order.paymentDetails.trxId}
-                                    </span>
-                                  </div>
-                                )}
-                                {order.paymentDetails.amount && (
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-gray-500">প্রেরিত টাকা:</span>
-                                    <span className="font-bold text-rose-600 font-mono">৳{order.paymentDetails.amount}</span>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Courier & Tracking Status (3 cols) */}
-                          <div className="sm:col-span-3 space-y-2 bg-gray-50 p-3 rounded-2xl border border-gray-100">
-                            <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">
-                              কুরিয়ার ও লজিস্টিকস:
-                            </span>
-
-                            {order.courierInfo ? (
-                              <div className="space-y-1">
-                                <div className="flex items-center justify-between">
-                                  <span className="font-black text-emerald-800 text-xs">
-                                    {order.courierInfo.courierName}
-                                  </span>
-                                  <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-bold">
-                                    {order.courierInfo.courierStatus}
-                                  </span>
-                                </div>
-                                <p className="font-mono text-[10px] text-gray-600 truncate">
-                                  ID: {order.courierInfo.consignmentId}
-                                </p>
-                                <p className="text-[10px] text-gray-500">
-                                  ওজন: {order.courierInfo.weightKg} KG • চার্জ: ৳{order.courierInfo.shippingCharge}
-                                </p>
-
-                                {/* Quick update courier status dropdown */}
-                                <select
-                                  value={order.courierInfo.courierStatus}
-                                  onChange={e => updateCourierStatus(order.id, e.target.value as any)}
-                                  className="w-full bg-white border border-gray-200 rounded-lg p-1 text-[10px] font-semibold mt-1 cursor-pointer"
-                                >
-                                  <option value="In Transit">In Transit (ট্রানজিটে আছে)</option>
-                                  <option value="Out for Delivery">Out for Delivery (ডেলিভারিতে বের হয়েছে)</option>
-                                  <option value="Delivered">Delivered (সফল ডেলিভারি)</option>
-                                  <option value="Returned">Returned (রিটার্ন)</option>
-                                </select>
-                              </div>
-                            ) : (
-                              <div className="text-gray-400 text-[11px] py-1">
-                                <span>কুরিয়ার এসাইন করা হয়নি</span>
-                              </div>
-                            )}
-
-                            {order.confirmedBy && (
-                              <p className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-medium">
-                                ✓ Verified by {order.confirmedBy}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Action Buttons Row */}
-                        <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                          {/* Communication tools: Details, Call & WhatsApp */}
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedOrderForDetails(order)}
-                              className="bg-[#111827] hover:bg-black text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>{t('বিস্তারিত', 'Details')}</span>
-                            </button>
-
-                            <button
-                              onClick={() => setOrderForCall(order)}
-                              disabled={!isValidCustomerPhone(order.phone)}
-                              title={!isValidCustomerPhone(order.phone) ? 'সঠিক ফোন নম্বর নেই' : undefined}
-                              className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold px-3 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <PhoneCall className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>{t('কল করুন', 'Call Customer')}</span>
-                            </button>
-
-                            {isValidCustomerPhone(order.phone) && (
-                              <button
-                                onClick={() => openWhatsAppCustomer(order)}
-                                className="bg-green-50 hover:bg-green-100 text-green-800 text-xs font-bold px-3 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5 text-green-600" />
-                                <span>{t('হোয়াটসঅ্যাপ', 'WhatsApp')}</span>
-                              </button>
-                            )}
-
-                            {hasPermission('orders', 'edit') && (
-                              <button
-                                onClick={() => setOrderForEdit(order)}
-                                className="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold px-3 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-                              >
-                                <Edit className="w-3.5 h-3.5" />
-                                <span>{t('এডিট অর্ডার', 'Edit')}</span>
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Fulfillment Actions */}
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {/* Confirm Order Button */}
-                            {isNewPending && hasPermission('orders', 'approve') && (
-                              <button
-                                onClick={() => confirmOrder(order.id, `${currentRole} Admin`)}
-                                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer shadow-xs transition-colors"
-                              >
-                                <CheckCircle className="w-3.5 h-3.5" />
-                                <span>{t('কনফার্ম অর্ডার', 'Confirm Order')}</span>
-                              </button>
-                            )}
-
-                            {/* Send to Courier Button */}
-                            {(isConfirmed || isNewPending) && hasPermission('couriers', 'approve') && (
-                              <button
-                                onClick={() => setOrderForCourier(order)}
-                                className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3.5 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer shadow-xs transition-colors"
-                              >
-                                <Send className="w-3.5 h-3.5" />
-                                <span>{t('কুরিয়ারে পাঠান', 'Send to Courier')}</span>
-                              </button>
-                            )}
-
-                            {/* Shipping Label / Consignment Note */}
-                            {order.courierInfo && currentRole !== 'STAFF' && (
-                              <button
-                                onClick={() => setOrderForShippingLabel(order)}
-                                className="bg-gray-900 hover:bg-black text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                <span>{t('চালান ও লেবেল', 'Shipping Label')}</span>
-                              </button>
-                            )}
-
-                            {/* Official Invoice Print */}
-                            {currentRole !== 'STAFF' && (
-                              <button
-                                onClick={() => {
-                                  setSelectedOrderForInvoice(order);
-                                  setActiveModal('invoice');
-                                }}
-                                className="bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold px-3 py-1.5 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-                              >
-                                <FileText className="w-3.5 h-3.5" />
-                                <span>{t('ইনভয়েস', 'Invoice')}</span>
-                              </button>
-                            )}
-
-                            {/* Hold / Cancel (Admin & Super Admin only) */}
-                            {order.status !== 'Cancelled' && order.status !== 'Delivered' && hasPermission('orders', 'delete') && (
-                              <div className="flex items-center space-x-1">
-                                <button
-                                  onClick={() => holdOrder(order.id, `${currentRole} put on hold for verification`)}
-                                  className="text-gray-400 hover:text-orange-600 p-1 rounded hover:bg-orange-50 cursor-pointer"
-                                  title={t('হোল্ডে রাখুন', 'Hold Order')}
-                                >
-                                  <PauseCircle className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => cancelOrder(order.id, `Cancelled by ${currentRole}`)}
-                                  className="text-gray-400 hover:text-rose-600 p-1 rounded hover:bg-rose-50 cursor-pointer"
-                                  title={t('অর্ডার বাতিল করুন', 'Cancel Order')}
-                                >
-                                  <XCircle className="w-4 h-4" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                    {/* Bulk Selection Bar (Super Admin only) */}
+                    {isSuperAdminRole && selectedOrderIds.length > 0 && (
+                      <div className="bg-[#fef2f2] border border-[#fecaca] rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#b91c1c] tabular-nums">
+                          {t(`${fmtNum(selectedOrderIds.length)}টি অর্ডার নির্বাচিত`, `${selectedOrderIds.length} orders selected`)}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrderIds([])}
+                            className="bg-white border border-[#e6e3dd] text-[#374151] font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
+                          >
+                            {t('বাতিল', 'Cancel')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBulkDeleteReason('');
+                              setBulkDeleteConfirmCheck(false);
+                              setShowBulkDeleteOrdersModal(true);
+                            }}
+                            className="bg-[#b91c1c] hover:bg-[#991b1b] text-white font-semibold px-3 py-1 rounded-lg flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{t('আর্কাইভে সরান', 'Move to Archive')}</span>
+                          </button>
                         </div>
                       </div>
-                    );
-                  })
-                )}
-              </div>
-              </>
+                    )}
+                  </div>
+
+                  {/* Empty State */}
+                  {filteredOrders.length === 0 ? (
+                    <div className="bg-white rounded-xl p-12 text-center border border-[#e6e3dd] space-y-1">
+                      <ShoppingCart className="w-8 h-8 text-[#9ca3af] mx-auto mb-1" />
+                      <p className="font-semibold text-sm text-[#111827]">{t('কোনো অর্ডার পাওয়া যায়নি', 'No orders found')}</p>
+                      <p className="text-xs text-[#6b7280]">{t('অন্য কোনো ফিল্টার বা অনুসন্ধান শব্দ চেষ্টা করুন।', 'Try a different filter or search keyword.')}</p>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Desktop Compact Order Table */}
+                      <div className="hidden lg:block bg-white rounded-xl border border-[#e6e3dd] overflow-x-auto">
+                        <table className="w-full text-left text-xs tabular-nums">
+                          <thead className="bg-[#faf9f7] text-[#6b7280] border-b border-[#e6e3dd] font-semibold">
+                            <tr>
+                              {isSuperAdminRole && <th className="py-3 pl-4 pr-2 w-8" />}
+                              <th className="py-3 px-3">{t('অর্ডার #', 'Order #')}</th>
+                              <th className="py-3 px-3">{t('তারিখ', 'Date')}</th>
+                              <th className="py-3 px-3">{t('গ্রাহক', 'Customer')}</th>
+                              <th className="py-3 px-3">{t('মোবাইল', 'Phone')}</th>
+                              <th className="py-3 px-3 text-center">{t('পণ্য', 'Items')}</th>
+                              <th className="py-3 px-3 text-right">{t('মোট', 'Total')}</th>
+                              <th className="py-3 px-3">{t('পেমেন্ট', 'Payment')}</th>
+                              <th className="py-3 px-3">{t('স্ট্যাটাস', 'Status')}</th>
+                              <th className="py-3 px-3">{t('ডেলিভারি', 'Delivery')}</th>
+                              <th className="py-3 px-4 text-right">{t('অ্যাকশন', 'Action')}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#f0ede7]">
+                            {filteredOrders.map(order => {
+                              const validPhone = isValidCustomerPhone(order.phone);
+                              const itemsQty = (Array.isArray(order.items) ? order.items : []).reduce(
+                                (s, it) => s + (Number(it.quantity) || 1),
+                                0
+                              );
+                              const statusColor =
+                                order.status === 'Delivered'
+                                  ? 'text-[#15803d]'
+                                  : order.status === 'Cancelled' || order.status === 'Returned'
+                                  ? 'text-[#b91c1c]'
+                                  : order.status === 'Pending' || order.status === 'On Hold'
+                                  ? 'text-[#b45309]'
+                                  : 'text-[#111827]';
+                              return (
+                                <tr key={order.id} className="hover:bg-[#faf9f7] transition-colors">
+                                  {isSuperAdminRole && (
+                                    <td className="py-3 pl-4 pr-2">
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedOrderIds.includes(order.id)}
+                                        onChange={() => handleToggleSelectOrder(order.id)}
+                                        aria-label={`অর্ডার ${order.id} নির্বাচন করুন`}
+                                        className="w-3.5 h-3.5 accent-[#15803d] cursor-pointer"
+                                      />
+                                    </td>
+                                  )}
+                                  <td className="py-3 px-3 whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedOrderForDetails(order)}
+                                      className="font-mono font-bold text-[#111827] hover:text-[#15803d] hover:underline cursor-pointer"
+                                    >
+                                      #{order.id}
+                                    </button>
+                                  </td>
+                                  <td className="py-3 px-3 text-[#6b7280] whitespace-nowrap">
+                                    {order.orderDate}
+                                  </td>
+                                  <td className="py-3 px-3">
+                                    <p className="font-semibold text-[#111827] whitespace-nowrap">{order.customerName}</p>
+                                    <p className="text-[11px] text-[#6b7280] whitespace-nowrap">
+                                      {order.address?.district || '—'}
+                                    </p>
+                                  </td>
+                                  <td className="py-3 px-3 whitespace-nowrap font-mono">
+                                    {validPhone ? (
+                                      <a
+                                        href={`tel:${sanitizePhoneForDialer(order.phone)}`}
+                                        className="text-[#111827] hover:text-[#15803d] hover:underline"
+                                      >
+                                        {order.phone}
+                                      </a>
+                                    ) : (
+                                      <span className="text-[#9ca3af]">—</span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-3 text-center text-[#374151] whitespace-nowrap">
+                                    {t(`${fmtNum(itemsQty)}টি`, `${itemsQty}`)}
+                                  </td>
+                                  <td className="py-3 px-3 text-right whitespace-nowrap">
+                                    <span className="price-highlight">{formatPrice(order.totalAmount)}</span>
+                                  </td>
+                                  <td className="py-3 px-3 whitespace-nowrap">
+                                    <span className="uppercase text-[#374151] font-medium">{order.paymentMethod}</span>
+                                    <span className="mx-1 text-[#9ca3af]">·</span>
+                                    <span className={order.paymentStatus === 'Paid' ? 'text-[#15803d] font-semibold' : 'text-[#b45309] font-medium'}>
+                                      {order.paymentStatus}
+                                    </span>
+                                  </td>
+                                  <td className={`py-3 px-3 font-semibold whitespace-nowrap ${statusColor}`}>
+                                    {order.status}
+                                  </td>
+                                  <td className="py-3 px-3 whitespace-nowrap text-[#374151]">
+                                    {order.courierInfo?.courierStatus || 'Unassigned'}
+                                  </td>
+                                  <td className="py-3 px-4 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedOrderForDetails(order)}
+                                        title="বিস্তারিত দেখুন"
+                                        className="p-1.5 rounded-lg text-[#374151] hover:text-[#111827] hover:bg-[#f0ede7] cursor-pointer"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openOrderInvoice(order)}
+                                        title="ইনভয়েস প্রিন্ট"
+                                        className="p-1.5 rounded-lg text-[#15803d] hover:bg-[#f0fdf4] cursor-pointer"
+                                      >
+                                        <Printer className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={!validPhone}
+                                        onClick={() => setOrderForCall(order)}
+                                        title={validPhone ? 'কল লগ ও কল' : 'সঠিক নম্বর নেই'}
+                                        className="p-1.5 rounded-lg text-[#374151] hover:text-[#15803d] hover:bg-[#f0fdf4] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                                      >
+                                        <Phone className="w-3.5 h-3.5" />
+                                      </button>
+                                      {validPhone && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openWhatsAppCustomer(order)}
+                                          title="WhatsApp মেসেজ"
+                                          className="p-1.5 rounded-lg text-[#15803d] hover:bg-[#f0fdf4] cursor-pointer"
+                                        >
+                                          <MessageCircle className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                      {order.status === 'Pending' && hasPermission('orders', 'approve') && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setConfirmActionReason('');
+                                            setConfirmOrderAction({ order, type: 'confirm' });
+                                          }}
+                                          title="অর্ডার কনফার্ম করুন"
+                                          className="p-1.5 rounded-lg text-[#15803d] hover:bg-[#f0fdf4] cursor-pointer"
+                                        >
+                                          <CheckCircle className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                      {order.status !== 'Cancelled' && order.status !== 'Delivered' && hasPermission('orders', 'delete') && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setConfirmActionReason('');
+                                              setConfirmOrderAction({ order, type: 'hold' });
+                                            }}
+                                            title="হোল্ডে রাখুন"
+                                            className="p-1.5 rounded-lg text-[#6b7280] hover:text-[#b45309] hover:bg-[#fffbeb] cursor-pointer"
+                                          >
+                                            <PauseCircle className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setConfirmActionReason('');
+                                              setConfirmOrderAction({ order, type: 'cancel' });
+                                            }}
+                                            title="অর্ডার বাতিল করুন"
+                                            className="p-1.5 rounded-lg text-[#6b7280] hover:text-[#b91c1c] hover:bg-[#fef2f2] cursor-pointer"
+                                          >
+                                            <XCircle className="w-3.5 h-3.5" />
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Mobile & Tablet Compact Card List */}
+                      <div className="lg:hidden space-y-2.5 tabular-nums">
+                        {filteredOrders.map(order => {
+                          const validPhone = isValidCustomerPhone(order.phone);
+                          const itemsQty = (Array.isArray(order.items) ? order.items : []).reduce(
+                            (s, it) => s + (Number(it.quantity) || 1),
+                            0
+                          );
+                          const statusColor =
+                            order.status === 'Delivered'
+                              ? 'text-[#15803d]'
+                              : order.status === 'Cancelled' || order.status === 'Returned'
+                              ? 'text-[#b91c1c]'
+                              : order.status === 'Pending' || order.status === 'On Hold'
+                              ? 'text-[#b45309]'
+                              : 'text-[#111827]';
+                          return (
+                            <div
+                              key={order.id}
+                              className="bg-white rounded-xl border border-[#e6e3dd] p-3.5 space-y-2.5 text-xs"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {isSuperAdminRole && (
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedOrderIds.includes(order.id)}
+                                      onChange={() => handleToggleSelectOrder(order.id)}
+                                      className="w-4 h-4 accent-[#15803d] shrink-0"
+                                    />
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedOrderForDetails(order)}
+                                    className="font-mono font-bold text-[#111827] hover:text-[#15803d] truncate cursor-pointer"
+                                  >
+                                    #{order.id}
+                                  </button>
+                                </div>
+                                <span className={`font-semibold shrink-0 ${statusColor}`}>
+                                  {order.status}
+                                </span>
+                              </div>
+
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-[#111827] truncate">{order.customerName}</p>
+                                  <p className="text-[11px] text-[#6b7280] font-mono">
+                                    {order.phone || 'নম্বর নেই'} · {order.orderDate}
+                                  </p>
+                                  <p className="text-[11px] text-[#6b7280]">
+                                    {itemsQty}টি পণ্য · {order.paymentMethod.toUpperCase()} ({order.paymentStatus}) · {order.courierInfo?.courierStatus || 'Unassigned'}
+                                  </p>
+                                </div>
+                                <span className="price-highlight text-sm shrink-0">
+                                  {formatPrice(order.totalAmount)}
+                                </span>
+                              </div>
+
+                              <div className="pt-2 border-t border-[#f0ede7] flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOrderForDetails(order)}
+                                  className="bg-[#111827] text-white font-semibold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
+                                >
+                                  {t('বিস্তারিত', 'Details')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openOrderInvoice(order)}
+                                  className="bg-[#15803d] text-white font-semibold px-2.5 py-1.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Printer className="w-3 h-3" />
+                                  <span>{t('ইনভয়েস', 'Invoice')}</span>
+                                </button>
+                                {validPhone ? (
+                                  <a
+                                    href={`tel:${sanitizePhoneForDialer(order.phone)}`}
+                                    className="bg-white border border-[#e6e3dd] text-[#111827] font-semibold px-2.5 py-1.5 rounded-lg text-[11px] flex items-center gap-1"
+                                  >
+                                    <Phone className="w-3 h-3" />
+                                    <span>কল</span>
+                                  </a>
+                                ) : (
+                                  <span className="bg-[#faf9f7] border border-[#e6e3dd] text-[#9ca3af] px-2.5 py-1.5 rounded-lg text-[11px] flex items-center gap-1">
+                                    <PhoneOff className="w-3 h-3" />
+                                    <span>নম্বর নেই</span>
+                                  </span>
+                                )}
+                                {validPhone && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openWhatsAppCustomer(order)}
+                                    className="bg-white border border-[#bbf7d0] text-[#15803d] font-semibold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
+                                  >
+                                    WhatsApp
+                                  </button>
+                                )}
+                                {order.status === 'Pending' && hasPermission('orders', 'approve') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmActionReason('');
+                                      setConfirmOrderAction({ order, type: 'confirm' });
+                                    }}
+                                    className="bg-[#f0fdf4] border border-[#bbf7d0] text-[#15803d] font-semibold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
+                                  >
+                                    কনফার্ম
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1409,45 +1266,37 @@ export const AdminPanel: React.FC = () => {
           {/* TAB: COURIER LOGISTICS */}
           {adminTab === 'couriers' && <CourierManager />}
 
-          {/* TAB: ROLE-TAILORED DASHBOARD OVERVIEWS (Super Admin, Admin, Manager, Staff) */}
-          {adminTab === 'dashboard' && (
-            <RoleDashboards
-              setAdminTab={setAdminTab}
-              onCallOrder={setOrderForCall}
-              onCourierDispatch={setOrderForCourier}
-              onEditOrder={setOrderForEdit}
-            />
-          )}
-
           {/* TAB: PRODUCTS CATALOG */}
           {adminTab === 'products' && (
-            <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4 text-xs">
+            <div className="bg-white rounded-xl p-4 sm:p-6 border border-[#e6e3dd] space-y-4 text-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-extrabold text-base text-gray-900">
+                  <h3 className="font-bold text-base text-[#111827]">
                     {t('পণ্য তালিকা ও ইনভেন্টরি ম্যানেজমেন্ট', 'Products Catalog & Inventory')}
                   </h3>
-                  <p className="text-gray-500 text-xs">মূল্য, ডিসকাউন্ট, স্টক ও ভ্যারিয়েন্ট নিয়ন্ত্রণ</p>
+                  <p className="text-[#6b7280] text-xs">
+                    {t('মূল্য, ডিসকাউন্ট, স্টক ও ভ্যারিয়েন্ট নিয়ন্ত্রণ', 'Manage pricing, discounts, stock and variants')}
+                  </p>
                 </div>
 
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center gap-2">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-[#9ca3af] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={productSearchQuery}
                       onChange={e => setProductSearchQuery(e.target.value)}
-                      placeholder="খুঁজুন..."
-                      className="bg-gray-50 border border-gray-200 rounded-xl pl-8 pr-3 py-1.5 text-xs w-44"
+                      placeholder={t('খুঁজুন...', 'Search...')}
+                      className="bg-[#faf9f7] border border-[#e6e3dd] rounded-lg pl-8 pr-3 py-1.5 text-xs w-44 focus:bg-white focus:border-[#15803d] focus:outline-none"
                     />
                   </div>
 
                   {hasPermission('products', 'create') && (
                     <button
                       onClick={() => setShowAddProductModal(true)}
-                      className="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+                      className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors"
                     >
-                      + নতুন পণ্য
+                      {t('+ নতুন পণ্য', '+ Add Product')}
                     </button>
                   )}
                 </div>
@@ -1458,7 +1307,10 @@ export const AdminPanel: React.FC = () => {
                 <div className="bg-[#faf9f7] border border-[#e6e3dd] text-[#374151] rounded-xl p-3 flex items-center gap-2 text-xs">
                   <Eye className="w-4 h-4 text-[#111827] shrink-0" />
                   <span>
-                    <strong>স্টাফ ভিউ (রিড-অনলি):</strong> কাস্টমার প্রশ্নের উত্তর দিতে স্টক ও মূল্য অনুসন্ধান করুন। পণ্য তৈরি বা মূল্য পরিবর্তন অনুমোদিত নয়।
+                    {t(
+                      'স্টাফ ভিউ (রিড-অনলি): কাস্টমার প্রশ্নের উত্তর দিতে স্টক ও মূল্য অনুসন্ধান করুন। পণ্য তৈরি বা মূল্য পরিবর্তন অনুমোদিত নয়।',
+                      'Staff View (Read-only): Search stock and prices to assist customers. Editing catalog is restricted.'
+                    )}
                   </span>
                 </div>
               )}
@@ -1466,53 +1318,56 @@ export const AdminPanel: React.FC = () => {
                 <div className="bg-[#faf9f7] border border-[#e6e3dd] text-[#374151] rounded-xl p-3 flex items-center gap-2 text-xs">
                   <Package className="w-4 h-4 text-[#15803d] shrink-0" />
                   <span>
-                    <strong>ম্যানেজার ভিউ:</strong> ক্যাটালগ ও ওয়্যারহাউজ স্টক নিরীক্ষণ। নতুন পণ্য তৈরি ও মূল্য পরিবর্তন স্টোর এডমিনের ক্ষমতা।
+                    {t(
+                      'ম্যানেজার ভিউ: ক্যাটালগ ও ওয়্যারহাউজ স্টক নিরীক্ষণ। নতুন পণ্য তৈরি ও মূল্য পরিবর্তন স্টোর এডমিনের ক্ষমতা।',
+                      'Manager View: Monitor catalog and warehouse stock. Creating products or editing prices requires Admin access.'
+                    )}
                   </span>
                 </div>
               )}
 
               {/* Bulk Actions Bar */}
               {(currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN') && selectedProductIds.length > 0 && (
-                <div className="bg-[#faf9f7] border border-[#881337]/30 rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-[#881337] text-white flex items-center justify-center font-bold text-xs tabular-nums">
-                      {selectedProductIds.length}
+                    <div className="w-8 h-8 rounded-lg bg-[#15803d] text-white flex items-center justify-center font-bold text-xs tabular-nums">
+                      {fmtNum(selectedProductIds.length)}
                     </div>
                     <div>
                       <span className="font-bold text-xs text-[#111827] block tabular-nums">
-                        {selectedProductIds.length}টি পণ্য নির্বাচিত
+                        {t(`${fmtNum(selectedProductIds.length)}টি পণ্য নির্বাচিত`, `${selectedProductIds.length} products selected`)}
                       </span>
                       <span className="text-[11px] text-[#6b7280]">
-                        একসাথে একাধিক পণ্যের মূল্য, স্টক, ক্যাটাগরি পরিবর্তন বা মুছে ফেলুন
+                        {t('একসাথে একাধিক পণ্যের মূল্য, স্টক, ক্যাটাগরি পরিবর্তন বা মুছে ফেলুন', 'Bulk update prices, stock, categories or remove selected items')}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setShowBulkEditModal(true)}
-                      className="min-h-[36px] bg-[#111827] hover:bg-black text-white font-semibold px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="min-h-[36px] bg-[#111827] hover:bg-black text-white font-semibold px-3.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Sliders className="w-3.5 h-3.5" />
-                      <span>বাল্ক এডিট ({selectedProductIds.length})</span>
+                      <span>{t(`বাল্ক এডিট (${fmtNum(selectedProductIds.length)})`, `Bulk Edit (${selectedProductIds.length})`)}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setShowBulkDeleteModal(true)}
-                      className="min-h-[36px] bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="min-h-[36px] bg-[#b91c1c] hover:bg-[#991b1b] text-white font-semibold px-3.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>বাল্ক ডিলিট ({selectedProductIds.length})</span>
+                      <span>{t(`বাল্ক ডিলিট (${fmtNum(selectedProductIds.length)})`, `Bulk Delete (${selectedProductIds.length})`)}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleClearSelection}
-                      className="min-h-[36px] bg-white hover:bg-[#f3f1ed] text-[#374151] font-semibold px-3 py-1.5 rounded-xl text-xs border border-[#e6e3dd] transition-colors cursor-pointer"
+                      className="min-h-[36px] bg-white hover:bg-[#f3f1ed] text-[#374151] font-semibold px-3 py-1.5 rounded-lg text-xs border border-[#e6e3dd] transition-colors cursor-pointer"
                     >
-                      বাতিল
+                      {t('বাতিল', 'Cancel')}
                     </button>
                   </div>
                 </div>
@@ -1556,17 +1411,17 @@ export const AdminPanel: React.FC = () => {
                                 );
                               }
                             }}
-                            className="w-4 h-4 rounded text-[#881337] focus:ring-[#881337] cursor-pointer accent-[#881337]"
-                            title="সবগুলো ফিল্টার্ড পণ্য নির্বাচন করুন"
+                            className="w-4 h-4 rounded cursor-pointer accent-[#15803d]"
+                            title={t('সবগুলো ফিল্টার্ড পণ্য নির্বাচন করুন', 'Select all filtered products')}
                           />
                         </th>
                       )}
-                      <th className="py-2.5 px-3">পণ্য</th>
+                      <th className="py-2.5 px-3">{t('পণ্য', 'Product')}</th>
                       <th className="py-2.5 px-3">SKU</th>
-                      <th className="py-2.5 px-3">ক্যাটাগরি</th>
-                      <th className="py-2.5 px-3">মূল্য</th>
-                      <th className="py-2.5 px-3">স্টক</th>
-                      <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
+                      <th className="py-2.5 px-3">{t('ক্যাটাগরি', 'Category')}</th>
+                      <th className="py-2.5 px-3">{t('মূল্য', 'Price')}</th>
+                      <th className="py-2.5 px-3">{t('স্টক', 'Stock')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('অ্যাকশন', 'Action')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#f3f1ed]">
@@ -1575,7 +1430,7 @@ export const AdminPanel: React.FC = () => {
                       return (
                         <tr
                           key={p.id}
-                          className={isSelected ? 'bg-[#881337]/5 transition-colors' : 'hover:bg-[#faf9f7] transition-colors'}
+                          className={isSelected ? 'bg-[#f0fdf4] transition-colors' : 'hover:bg-[#faf9f7] transition-colors'}
                         >
                           {(currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN') && (
                             <td className="py-2.5 px-3 text-center">
@@ -1583,7 +1438,7 @@ export const AdminPanel: React.FC = () => {
                                 type="checkbox"
                                 checked={isSelected}
                                 onChange={() => handleToggleSelectProduct(p.id)}
-                                className="w-4 h-4 rounded text-[#881337] focus:ring-[#881337] cursor-pointer accent-[#881337]"
+                                className="w-4 h-4 rounded cursor-pointer accent-[#15803d]"
                               />
                             </td>
                           )}
@@ -1592,7 +1447,7 @@ export const AdminPanel: React.FC = () => {
                               {p.images?.[0] ? (
                                 <img
                                   src={p.images[0]}
-                                  alt={p.name}
+                                  alt={getLocalizedProductName(p, language)}
                                   referrerPolicy="no-referrer"
                                   className="w-10 h-10 object-cover rounded-lg border border-[#e6e3dd] shrink-0 bg-[#faf9f7]"
                                 />
@@ -1603,26 +1458,32 @@ export const AdminPanel: React.FC = () => {
                               )}
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="font-semibold text-[#111827] block truncate max-w-[200px]">{p.name}</span>
+                                  <span className="font-semibold text-[#111827] block truncate max-w-[200px]">
+                                    {getLocalizedProductName(p, language)}
+                                  </span>
                                   <span className="text-[11px] text-[#6b7280]">·</span>
                                   <span className={`text-[11px] font-medium ${p.isPublished === false ? 'text-[#6b7280]' : 'text-[#15803d]'}`}>
-                                    {p.isPublished === false ? 'লুকানো' : 'লাইভ'}
+                                    {p.isPublished === false ? t('লুকানো', 'Hidden') : t('লাইভ', 'Live')}
                                   </span>
                                 </div>
-                                <span className="text-[11px] text-[#6b7280]">{p.nameBn}</span>
+                                <span className="text-[11px] text-[#6b7280]">
+                                  {language === 'bn' ? p.name : p.nameBn}
+                                </span>
                               </div>
                             </div>
                           </td>
                           <td className="py-2.5 px-3 font-mono font-medium text-[#6b7280] tabular-nums">{p.sku}</td>
-                          <td className="py-2.5 px-3 text-[#374151]">{p.category}</td>
-                          <td className="py-2.5 px-3 font-bold text-[#111827] tabular-nums">{formatPrice(p.price)}</td>
+                          <td className="py-2.5 px-3 text-[#374151]">{language === 'bn' ? p.categoryBn || p.category : p.category}</td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className="price-highlight">{formatPrice(p.price)}</span>
+                          </td>
                           <td className="py-2.5 px-3 tabular-nums">
                             <span
                               className={`font-semibold ${
                                 p.stock <= p.lowStockThreshold ? 'text-[#b91c1c]' : 'text-[#111827]'
                               }`}
                             >
-                              {p.stock} পিস
+                              {t(`${fmtNum(p.stock)} পিস`, `${p.stock} pcs`)}
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-right">
@@ -1753,9 +1614,9 @@ export const AdminPanel: React.FC = () => {
                             setAdminToast({ message: `স্টক আপডেট ব্যর্থ: ${res.error}`, type: 'error' });
                           }
                         }}
-                        className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold px-3 py-1.5 rounded-xl cursor-pointer transition-colors tabular-nums"
+                        className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer transition-colors tabular-nums"
                       >
-                        +২০ যোগ
+                        {t('+২০ যোগ', '+20 Stock')}
                       </button>
                     </div>
                   </div>
@@ -1777,8 +1638,9 @@ export const AdminPanel: React.FC = () => {
               <AccessRestrictedCard
                 role={currentRole}
                 requiredRole="ADMIN / SUPER_ADMIN"
-                moduleName="কম্বো ও বান্ডেল ম্যানেজার"
+                moduleName={t('কম্বো ও বান্ডেল ম্যানেজার', 'Combo & Bundle Manager')}
                 onGoBack={() => setAdminTab('dashboard')}
+                t={t}
               />
             )
           )}
@@ -1791,17 +1653,17 @@ export const AdminPanel: React.FC = () => {
               <AccessRestrictedCard
                 role={currentRole}
                 requiredRole="ADMIN / SUPER_ADMIN"
-                moduleName="উপলক্ষ ও কালেকশন ম্যানেজার"
+                moduleName={t('উপলক্ষ ও কালেকশন ম্যানেজার', 'Occasions & Collections Manager')}
                 onGoBack={() => setAdminTab('dashboard')}
+                t={t}
               />
             )
           )}
 
           {/* TAB: CUSTOMERS */}
           {adminTab === 'customers' && (() => {
-            // Merge registered customer accounts with aggregated order metrics
             const customerRows = registeredCustomers.map(c => {
-              const cOrders = orders.filter(
+              const cOrders = activeOrders.filter(
                 o =>
                   o.customerUid === c.id ||
                   (c.phone && o.phone === c.phone) ||
@@ -1810,29 +1672,31 @@ export const AdminPanel: React.FC = () => {
               const totalSpent = cOrders
                 .filter(o => o.status !== 'Cancelled')
                 .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+              const addr = cOrders[0]?.address;
               return {
                 id: c.id,
+                noteKey: c.id,
                 name: c.name,
-                phone: c.phone,
-                email: c.email,
+                phone: c.phone || '',
+                email: c.email || '',
                 isRegistered: true,
                 status: c.status || 'active',
                 createdAt: c.createdAt,
                 orderCount: cOrders.length,
                 totalSpent,
-                district: cOrders[0]?.address?.district || '—',
-                sampleOrder: cOrders[0],
+                district: addr?.district || '—',
+                fullAddress: addr ? [addr.fullAddress, addr.area, addr.district].filter(Boolean).join(', ') : '',
+                orders: cOrders,
               };
             });
 
-            // Append guest customers from orders who do not match any registered profile
             const seenKeys = new Set<string>();
             customerRows.forEach(r => {
               if (r.phone) seenKeys.add(r.phone.replace(/\D/g, ''));
               if (r.email) seenKeys.add(r.email.toLowerCase());
             });
             const guestMap = new Map<string, typeof customerRows[number]>();
-            orders.forEach(o => {
+            activeOrders.forEach(o => {
               const cleanPh = (o.phone || '').replace(/\D/g, '');
               const cleanEm = (o.email || '').toLowerCase();
               if ((cleanPh && seenKeys.has(cleanPh)) || (cleanEm && seenKeys.has(cleanEm))) return;
@@ -1841,11 +1705,13 @@ export const AdminPanel: React.FC = () => {
               if (existing) {
                 existing.orderCount += 1;
                 if (o.status !== 'Cancelled') existing.totalSpent += o.totalAmount || 0;
+                existing.orders.push(o);
               } else {
                 guestMap.set(key, {
                   id: `guest-${key}`,
+                  noteKey: `guest-${key}`,
                   name: o.customerName,
-                  phone: o.phone,
+                  phone: o.phone || '',
                   email: o.email || '',
                   isRegistered: false,
                   status: 'active',
@@ -1853,135 +1719,301 @@ export const AdminPanel: React.FC = () => {
                   orderCount: 1,
                   totalSpent: o.status !== 'Cancelled' ? o.totalAmount || 0 : 0,
                   district: o.address?.district || '—',
-                  sampleOrder: o,
+                  fullAddress: o.address
+                    ? [o.address.fullAddress, o.address.area, o.address.district].filter(Boolean).join(', ')
+                    : '',
+                  orders: [o],
                 });
               }
             });
 
             const allCustomers = [...customerRows, ...Array.from(guestMap.values())];
+            const cq = customerSearchQuery.trim().toLowerCase();
+            const filteredCustomers = cq
+              ? allCustomers.filter(
+                  c =>
+                    c.name.toLowerCase().includes(cq) ||
+                    c.phone.includes(cq) ||
+                    c.email.toLowerCase().includes(cq) ||
+                    c.district.toLowerCase().includes(cq)
+                )
+              : allCustomers;
+
+            const activeCustomerDetail = selectedCustomerKey
+              ? allCustomers.find(c => c.id === selectedCustomerKey) || null
+              : null;
 
             return (
-              <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-4 text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e6e3dd]">
                   <div>
-                    <h3 className="font-extrabold text-base text-gray-900">গ্রাহক ডিরেক্টরি ও অ্যাকাউন্ট নিয়ন্ত্রণ</h3>
-                    <p className="text-[11px] text-gray-500">
-                      মোট {registeredCustomers.length} জন নিবন্ধিত কাস্টমার এবং {guestMap.size} জন গেস্ট অর্ডারকারী
+                    <h2 className="text-lg font-bold text-[#111827]">{t('গ্রাহক তালিকা', 'Customers')}</h2>
+                    <p className="text-xs text-[#6b7280] tabular-nums">
+                      {t('নিবন্ধিত:', 'Registered:')} {fmtNum(registeredCustomers.length)} · {t('গেস্ট:', 'Guest:')} {fmtNum(guestMap.size)} · {t('মোট:', 'Total:')} {fmtNum(allCustomers.length)}
                     </p>
                   </div>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-3.5 h-3.5 text-[#9ca3af] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={customerSearchQuery}
+                      onChange={e => setCustomerSearchQuery(e.target.value)}
+                      placeholder={t('নাম, মোবাইল, ইমেইল বা জেলা...', 'Name, phone, email or district...')}
+                      className="w-full min-h-[36px] bg-white border border-[#e6e3dd] rounded-lg pl-8 pr-3 py-1.5 text-xs focus:border-[#15803d] focus:outline-none"
+                    />
+                  </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border border-gray-100 rounded-2xl overflow-hidden">
-                    <thead className="bg-gray-50 text-gray-500 border-b border-gray-200 uppercase text-[10px] font-bold">
+
+                <div className="bg-white rounded-xl border border-[#e6e3dd] overflow-x-auto">
+                  <table className="w-full text-left text-xs tabular-nums">
+                    <thead className="bg-[#faf9f7] text-[#6b7280] border-b border-[#e6e3dd] font-semibold">
                       <tr>
-                        <th className="py-2.5 px-3">Customer</th>
-                        <th className="py-2.5 px-3">Contact</th>
-                        <th className="py-2.5 px-3">District</th>
-                        <th className="py-2.5 px-3">Orders / Spent</th>
-                        <th className="py-2.5 px-3">Status</th>
-                        <th className="py-2.5 px-3 text-right">Actions</th>
+                        <th className="py-3 px-4">{t('গ্রাহক', 'Customer')}</th>
+                        <th className="py-3 px-4">{t('যোগাযোগ', 'Contact')}</th>
+                        <th className="py-3 px-4">{t('জেলা', 'District')}</th>
+                        <th className="py-3 px-4">{t('অর্ডার / খরচ', 'Orders / Spend')}</th>
+                        <th className="py-3 px-4">{t('অবস্থা', 'Status')}</th>
+                        <th className="py-3 px-4 text-right">{t('অ্যাকশন', 'Action')}</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {allCustomers.length === 0 ? (
+                    <tbody className="divide-y divide-[#f0ede7]">
+                      {filteredCustomers.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-8 text-center text-gray-400 font-semibold">
-                            এখনো কোনো গ্রাহকের তথ্য পাওয়া যায়নি।
+                          <td colSpan={6} className="py-10 text-center text-[#6b7280]">
+                            {t('কোনো গ্রাহকের তথ্য পাওয়া যায়নি।', 'No customers found.')}
                           </td>
                         </tr>
                       ) : (
-                        allCustomers.map(c => (
-                          <tr key={c.id} className="hover:bg-gray-50/50">
-                            <td className="py-2.5 px-3">
-                              <span className="font-bold text-gray-900 block">{c.name}</span>
-                              <span className="text-[10px] text-gray-400">
-                                {c.isRegistered ? 'নিবন্ধিত অ্যাকাউন্ট' : 'গেস্ট অর্ডার'}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              {c.phone && <span className="font-mono text-gray-700 block">{c.phone}</span>}
-                              {c.email && <span className="text-[10px] text-gray-500 block">{c.email}</span>}
-                            </td>
-                            <td className="py-2.5 px-3">{c.district}</td>
-                            <td className="py-2.5 px-3">
-                              <span className="font-bold text-gray-900">{c.orderCount} টি</span>
-                              <span className="text-rose-600 font-bold ml-1.5">({formatPrice(c.totalSpent)})</span>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              {c.isRegistered ? (
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                    c.status === 'disabled'
-                                      ? 'bg-rose-100 text-rose-700'
-                                      : 'bg-emerald-100 text-emerald-700'
-                                  }`}
+                        filteredCustomers.map(c => {
+                          const validPhone = isValidCustomerPhone(c.phone);
+                          return (
+                            <tr key={c.id} className="hover:bg-[#faf9f7]">
+                              <td className="py-3 px-4">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedCustomerKey(c.id);
+                                    setCustomerNoteDraft(customerNotesMap[c.noteKey] || '');
+                                  }}
+                                  className="font-semibold text-[#111827] hover:text-[#15803d] hover:underline text-left cursor-pointer"
                                 >
-                                  {c.status === 'disabled' ? 'নিষ্ক্রিয় (Disabled)' : 'সক্রিয় (Active)'}
+                                  {c.name}
+                                </button>
+                                <span className="text-[11px] text-[#6b7280] block">
+                                  {c.isRegistered ? 'নিবন্ধিত' : 'গেস্ট'}
                                 </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600">
-                                  Guest
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-3 text-right">
-                              <div className="flex items-center justify-end space-x-2">
-                                {c.phone && (
-                                  <button
-                                    onClick={() =>
-                                      openWhatsAppCustomer(
-                                        c.sampleOrder ||
-                                          ({
-                                            id: 'SUPPORT',
-                                            customerName: c.name,
-                                            phone: c.phone,
-                                            totalAmount: c.totalSpent,
-                                          } as Order)
-                                      )
-                                    }
-                                    className="text-green-600 font-bold hover:underline cursor-pointer flex items-center space-x-1"
-                                  >
-                                    <MessageCircle className="w-3.5 h-3.5" />
-                                    <span>WhatsApp</span>
-                                  </button>
+                              </td>
+                              <td className="py-3 px-4">
+                                {c.phone ? (
+                                  validPhone ? (
+                                    <a href={`tel:${sanitizePhoneForDialer(c.phone)}`} className="font-mono text-[#111827] hover:text-[#15803d] hover:underline block">
+                                      {c.phone}
+                                    </a>
+                                  ) : (
+                                    <span className="font-mono text-[#6b7280] block">{c.phone}</span>
+                                  )
+                                ) : (
+                                  <span className="text-[#9ca3af] block">—</span>
                                 )}
-                                {c.isRegistered && (currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN') && (
+                                {c.email && <span className="text-[11px] text-[#6b7280] block">{c.email}</span>}
+                              </td>
+                              <td className="py-3 px-4 text-[#374151]">{c.district}</td>
+                              <td className="py-3 px-4 text-[#111827]">
+                                <span className="font-semibold">{t(`${fmtNum(c.orderCount)}টি`, `${c.orderCount}`)}</span>
+                                <span className="mx-1 text-[#9ca3af]">·</span>
+                                <span className="price-highlight">{formatPrice(c.totalSpent)}</span>
+                              </td>
+                              <td className="py-3 px-4">
+                                {c.isRegistered ? (
+                                  <span className={c.status === 'disabled' ? 'text-[#b91c1c] font-semibold' : 'text-[#15803d] font-semibold'}>
+                                    {c.status === 'disabled' ? 'নিষ্ক্রিয়' : 'সক্রিয়'}
+                                  </span>
+                                ) : (
+                                  <span className="text-[#6b7280]">গেস্ট</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-2">
                                   <button
-                                    onClick={async () => {
-                                      const nextStatus = c.status === 'disabled' ? 'active' : 'disabled';
-                                      const res = await updateCustomerStatus(c.id, nextStatus);
-                                      if (res.success) {
-                                        setAdminToast({
-                                          message:
-                                            nextStatus === 'disabled'
-                                              ? `"${c.name}"-এর অ্যাকাউন্ট নিষ্ক্রিয় করা হয়েছে।`
-                                              : `"${c.name}"-এর অ্যাকাউন্ট পুনরায় সক্রিয় করা হয়েছে।`,
-                                          type: 'success',
-                                        });
-                                      } else {
-                                        setAdminToast({
-                                          message: `স্ট্যাটাস পরিবর্তন ব্যর্থ: ${res.error || 'Firebase ত্রুটি'}`,
-                                          type: 'error',
-                                        });
-                                      }
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCustomerKey(c.id);
+                                      setCustomerNoteDraft(customerNotesMap[c.noteKey] || '');
                                     }}
-                                    className={`px-2.5 py-1 rounded-xl font-bold cursor-pointer transition-colors text-[10px] border ${
-                                      c.status === 'disabled'
-                                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                                    }`}
+                                    className="font-semibold text-[#111827] hover:text-[#15803d] cursor-pointer"
                                   >
-                                    {c.status === 'disabled' ? 'সক্রিয় করুন' : 'নিষ্ক্রিয় করুন'}
+                                    বিস্তারিত
                                   </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))
+                                  {c.isRegistered && (currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN') && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const nextStatus = c.status === 'disabled' ? 'active' : 'disabled';
+                                        const res = await updateCustomerStatus(c.id, nextStatus);
+                                        if (res.success) {
+                                          setAdminToast({
+                                            message:
+                                              nextStatus === 'disabled'
+                                                ? `"${c.name}"-এর অ্যাকাউন্ট নিষ্ক্রিয় করা হয়েছে।`
+                                                : `"${c.name}"-এর অ্যাকাউন্ট পুনরায় সক্রিয় করা হয়েছে।`,
+                                            type: 'success',
+                                          });
+                                        } else {
+                                          setAdminToast({
+                                            message: `স্ট্যাটাস পরিবর্তন ব্যর্থ: ${res.error || 'Firebase ত্রুটি'}`,
+                                            type: 'error',
+                                          });
+                                        }
+                                      }}
+                                      className={`px-2 py-1 rounded-md font-semibold cursor-pointer text-[11px] border ${
+                                        c.status === 'disabled'
+                                          ? 'bg-[#f0fdf4] text-[#15803d] border-[#bbf7d0]'
+                                          : 'bg-white text-[#b91c1c] border-[#fecaca] hover:bg-[#fef2f2]'
+                                      }`}
+                                    >
+                                      {c.status === 'disabled' ? 'সক্রিয় করুন' : 'নিষ্ক্রিয়'}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
                 </div>
+
+                {/* Customer Details Modal */}
+                {activeCustomerDetail && (
+                  <div
+                    className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+                    onClick={e => {
+                      if (e.target === e.currentTarget) setSelectedCustomerKey(null);
+                    }}
+                  >
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      className="bg-white rounded-xl w-full max-w-2xl border border-[#e6e3dd] overflow-hidden my-auto max-h-[90dvh] flex flex-col"
+                    >
+                      <div className="px-5 py-4 bg-[#111827] text-white flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="text-base font-bold truncate">{activeCustomerDetail.name}</h3>
+                          <p className="text-[11px] text-gray-300 tabular-nums">
+                            {activeCustomerDetail.isRegistered ? 'নিবন্ধিত গ্রাহক' : 'গেস্ট গ্রাহক'} · মোট অর্ডার: {activeCustomerDetail.orderCount}টি · মোট খরচ: {formatPrice(activeCustomerDetail.totalSpent)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCustomerKey(null)}
+                          className="p-1.5 text-gray-300 hover:text-white rounded-lg cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs bg-[#faf9f7]">
+                        {/* Contact & Quick Actions */}
+                        <div className="bg-white border border-[#e6e3dd] rounded-xl p-4 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="space-y-0.5">
+                              <p className="font-mono font-semibold text-[#111827]">{activeCustomerDetail.phone || 'মোবাইল নম্বর নেই'}</p>
+                              {activeCustomerDetail.email && <p className="text-[#6b7280]">{activeCustomerDetail.email}</p>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {isValidCustomerPhone(activeCustomerDetail.phone) ? (
+                                <a
+                                  href={`tel:${sanitizePhoneForDialer(activeCustomerDetail.phone)}`}
+                                  className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                  <span>কল করুন</span>
+                                </a>
+                              ) : (
+                                <span className="bg-[#faf9f7] border border-[#e6e3dd] text-[#9ca3af] px-3 py-1.5 rounded-lg">
+                                  নম্বর নেই
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {activeCustomerDetail.fullAddress && (
+                            <p className="text-[#374151] pt-1 border-t border-[#f0ede7]">
+                              <strong>সর্বশেষ ঠিকানা:</strong> {activeCustomerDetail.fullAddress}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Customer Order History */}
+                        <div className="bg-white border border-[#e6e3dd] rounded-xl overflow-hidden">
+                          <div className="px-4 py-2.5 border-b border-[#e6e3dd] font-semibold text-[#111827]">
+                            অর্ডার ইতিহাস ({activeCustomerDetail.orders.length}টি)
+                          </div>
+                          {activeCustomerDetail.orders.length === 0 ? (
+                            <p className="p-4 text-[#6b7280] text-center">কোনো অর্ডার ইতিহাস নেই।</p>
+                          ) : (
+                            <div className="divide-y divide-[#f0ede7] max-h-56 overflow-y-auto tabular-nums">
+                              {activeCustomerDetail.orders.map(ord => (
+                                <div key={ord.id} className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-[#faf9f7]">
+                                  <div className="min-w-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedCustomerKey(null);
+                                        setSelectedOrderForDetails(ord);
+                                      }}
+                                      className="font-mono font-bold text-[#111827] hover:text-[#15803d] hover:underline cursor-pointer"
+                                    >
+                                      #{ord.id}
+                                    </button>
+                                    <p className="text-[11px] text-[#6b7280]">
+                                      {ord.orderDate} · {ord.status} · {ord.paymentStatus}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="font-semibold text-[#111827]">{formatPrice(ord.totalAmount)}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => openOrderInvoice(ord)}
+                                      title="ইনভয়েস প্রিন্ট"
+                                      className="p-1.5 text-[#15803d] hover:bg-[#f0fdf4] rounded-lg cursor-pointer"
+                                    >
+                                      <Printer className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Customer Note */}
+                        <div className="bg-white border border-[#e6e3dd] rounded-xl p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#111827]">গ্রাহক নোট</span>
+                            <span className="text-[10px] text-[#6b7280]">এই ব্রাউজারে সংরক্ষিত</span>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={customerNoteDraft}
+                            onChange={e => setCustomerNoteDraft(e.target.value)}
+                            placeholder="গ্রাহকের পছন্দ বা বিশেষ নির্দেশনা লিখে রাখুন..."
+                            className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#15803d]"
+                          />
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleSaveCustomerNote(activeCustomerDetail.noteKey)}
+                              className="bg-[#111827] hover:bg-black text-white font-semibold px-3 py-1.5 rounded-lg cursor-pointer"
+                            >
+                              নোট সংরক্ষণ
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -2017,7 +2049,11 @@ export const AdminPanel: React.FC = () => {
               ord.items.forEach(item => {
                 const cat = item.product.category || 'other';
                 const catName = item.product.categoryBn || item.product.category || 'অন্যান্য';
-                const itemTotal = (item.product.price || 0) * (item.quantity || 1);
+                const lineUnitPrice =
+                  typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+                    ? item.unitPrice
+                    : item.product.price || 0;
+                const itemTotal = lineUnitPrice * (item.quantity || 1);
                 totalRevenueFromCategories += itemTotal;
                 if (!catSalesMap[cat]) {
                   catSalesMap[cat] = { name: catName, amount: 0 };
@@ -2037,40 +2073,50 @@ export const AdminPanel: React.FC = () => {
               .sort((a, b) => b.amount - a.amount);
 
             return (
-              <div className="bg-white rounded-2xl p-6 border border-[#e6e3dd] space-y-5 text-xs">
-                <div className="flex items-center justify-between">
+              <div className="bg-white rounded-xl p-6 border border-[#e6e3dd] space-y-5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="font-bold text-base text-[#111827]">বিক্রয় পারফরম্যান্স ও রিপোর্ট</h3>
-                    <p className="text-[#6b7280] text-xs">বাস্তব অর্ডার অনুযায়ী ক্যাটাগরি ভিত্তিক বিক্রয় ও রাজস্ব বিশ্লেষণ</p>
+                    <h3 className="font-bold text-base text-[#111827]">
+                      {t('বিক্রয় পারফরম্যান্স ও রিপোর্ট', 'Sales Performance & Reports')}
+                    </h3>
+                    <p className="text-[#6b7280] text-xs">
+                      {t('বাস্তব অর্ডার অনুযায়ী ক্যাটাগরি ভিত্তিক বিক্রয় ও রাজস্ব বিশ্লেষণ', 'Category-wise actual revenue breakdown from active orders')}
+                    </p>
                   </div>
                   <button
                     onClick={handleExportCSV}
-                    className="bg-[#111827] hover:bg-black text-white font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer"
+                    className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-3.5 py-2 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <Download className="w-4 h-4" />
-                    <span>CSV ডাউনলোড</span>
+                    <span>{t('CSV ডাউনলোড', 'Download CSV')}</span>
                   </button>
                 </div>
 
                 <div className="space-y-3">
                   <h4 className="text-xs font-semibold text-[#6b7280]">
-                    ক্যাটাগরি ভিত্তিক প্রকৃত বিক্রয়:
+                    {t('ক্যাটাগরি ভিত্তিক প্রকৃত বিক্রয়:', 'Actual Sales by Category:')}
                   </h4>
                   {categoryStats.length === 0 ? (
-                    <div className="py-8 text-center border border-dashed border-[#e6e3dd] rounded-2xl">
-                      <p className="text-sm font-bold text-[#374151]">কোনো সম্পন্ন বা সক্রিয় অর্ডারের ডেটা নেই</p>
-                      <p className="text-xs text-[#6b7280] mt-1">কাস্টমার অর্ডার প্লেস করলে স্বয়ংক্রিয়ভাবে পরিসংখ্যান আপডেট হবে।</p>
+                    <div className="py-8 text-center border border-dashed border-[#e6e3dd] rounded-xl">
+                      <p className="text-sm font-bold text-[#374151]">
+                        {t('কোনো সম্পন্ন বা সক্রিয় অর্ডারের ডেটা নেই', 'No active order data yet')}
+                      </p>
+                      <p className="text-xs text-[#6b7280] mt-1">
+                        {t('কাস্টমার অর্ডার প্লেস করলে স্বয়ংক্রিয়ভাবে পরিসংখ্যান আপডেট হবে।', 'Metrics update automatically as real orders arrive.')}
+                      </p>
                     </div>
                   ) : (
                     <div className="space-y-3 tabular-nums">
                       {categoryStats.map((stat, idx) => {
-                        const colors = ['bg-[#881337]', 'bg-[#111827]', 'bg-[#15803d]', 'bg-[#4b5563]', 'bg-[#9f1239]'];
+                        const colors = ['bg-[#15803d]', 'bg-[#111827]', 'bg-[#166534]', 'bg-[#4b5563]', 'bg-[#9f1239]'];
                         const barColor = colors[idx % colors.length];
                         return (
                           <div key={stat.catKey}>
                             <div className="flex justify-between font-semibold mb-1 text-[#111827]">
                               <span>{stat.name}</span>
-                              <span>{stat.percent}% ({formatPrice(stat.amount)})</span>
+                              <span>
+                                {fmtNum(stat.percent)}% (<span className="price-highlight">{formatPrice(stat.amount)}</span>)
+                              </span>
                             </div>
                             <div className="w-full bg-[#faf9f7] border border-[#e6e3dd] h-2.5 rounded-full overflow-hidden">
                               <div className={`${barColor} h-full`} style={{ width: `${stat.percent}%` }} />
@@ -2086,8 +2132,68 @@ export const AdminPanel: React.FC = () => {
           })()}
             </>
           )}
-        </div>
+        </main>
       </div>
+
+      {/* Confirmation Dialog for Quick Order Actions (Confirm / Hold / Cancel) */}
+      {confirmOrderAction && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={e => {
+            if (e.target === e.currentTarget && !confirmActionBusy) setConfirmOrderAction(null);
+          }}
+        >
+          <div role="dialog" aria-modal="true" className="bg-white rounded-xl border border-[#e6e3dd] max-w-md w-full p-5 space-y-3 text-xs">
+            <h4 className="font-bold text-sm text-[#111827]">
+              {confirmOrderAction.type === 'confirm'
+                ? `অর্ডার #${confirmOrderAction.order.id} কনফার্ম করবেন?`
+                : confirmOrderAction.type === 'hold'
+                ? `অর্ডার #${confirmOrderAction.order.id} হোল্ডে রাখবেন?`
+                : `অর্ডার #${confirmOrderAction.order.id} বাতিল করবেন?`}
+            </h4>
+            <p className="text-[#4b5563]">
+              গ্রাহক: <strong className="text-[#111827]">{confirmOrderAction.order.customerName}</strong> · {formatPrice(confirmOrderAction.order.totalAmount)}
+            </p>
+            {confirmOrderAction.type !== 'confirm' && (
+              <input
+                type="text"
+                value={confirmActionReason}
+                onChange={e => setConfirmActionReason(e.target.value)}
+                placeholder="কারণ লিখুন (ঐচ্ছিক)"
+                className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#15803d]"
+              />
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={confirmActionBusy}
+                onClick={() => setConfirmOrderAction(null)}
+                className="bg-white border border-[#e6e3dd] text-[#374151] font-semibold px-3.5 py-2 rounded-lg cursor-pointer"
+              >
+                না
+              </button>
+              <button
+                type="button"
+                disabled={confirmActionBusy}
+                onClick={handleExecuteOrderAction}
+                className={`text-white font-semibold px-4 py-2 rounded-lg cursor-pointer disabled:opacity-50 ${
+                  confirmOrderAction.type === 'cancel'
+                    ? 'bg-[#b91c1c] hover:bg-[#991b1b]'
+                    : 'bg-[#15803d] hover:bg-[#166534]'
+                }`}
+              >
+                {confirmActionBusy
+                  ? 'সংরক্ষণ হচ্ছে...'
+                  : confirmOrderAction.type === 'confirm'
+                  ? 'হ্যাঁ, কনফার্ম করুন'
+                  : confirmOrderAction.type === 'hold'
+                  ? 'হ্যাঁ, হোল্ড করুন'
+                  : 'হ্যাঁ, বাতিল করুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Add Product */}
       <ProductAddModal
@@ -2115,26 +2221,32 @@ export const AdminPanel: React.FC = () => {
       {/* Super Admin Bulk Soft Delete Confirmation Modal */}
       {showBulkDeleteOrdersModal && isSuperAdminRole && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-rose-200 max-w-md w-full p-5 space-y-3.5 text-xs">
-            <div className="flex items-start gap-2.5 text-[#881337]">
+          <div className="bg-white rounded-xl border border-[#fecaca] max-w-md w-full p-5 space-y-3.5 text-xs">
+            <div className="flex items-start gap-2.5 text-[#b91c1c]">
               <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
               <div>
-                <h4 className="font-extrabold text-sm">
-                  {selectedOrderIds.length}টি অর্ডার আর্কাইভে সরাতে চান?
+                <h4 className="font-bold text-sm">
+                  {t(
+                    `${fmtNum(selectedOrderIds.length)}টি অর্ডার আর্কাইভে সরাতে চান?`,
+                    `Move ${selectedOrderIds.length} orders to archive?`
+                  )}
                 </h4>
-                <p className="text-gray-600 mt-1">
-                  এগুলো সাধারণ তালিকা ও সেলস রিপোর্ট থেকে সরানো হবে, কিন্তু সুপার অ্যাডমিন আর্কাইভে সংরক্ষিত থাকবে এবং যেকোনো সময় রিস্টোর করা যাবে।
+                <p className="text-[#4b5563] mt-1">
+                  {t(
+                    'এগুলো সাধারণ তালিকা ও সেলস রিপোর্ট থেকে সরানো হবে, কিন্তু সুপার অ্যাডমিন আর্কাইভে সংরক্ষিত থাকবে এবং যেকোনো সময় রিস্টোর করা যাবে।',
+                    'These will be removed from active lists and sales reports, preserved in the Super Admin Archive for restoration.'
+                  )}
                 </p>
               </div>
             </div>
 
-            <div className="max-h-36 overflow-y-auto bg-[#faf9f7] border border-[#e6e3dd] rounded-xl p-2.5 space-y-1">
+            <div className="max-h-36 overflow-y-auto bg-[#faf9f7] border border-[#e6e3dd] rounded-lg p-2.5 space-y-1">
               {orders
                 .filter(o => selectedOrderIds.includes(o.id))
                 .map(o => (
                   <div key={o.id} className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-mono font-bold text-[#111827]">#{o.id}</span>
-                    <span className="text-gray-700 truncate">{o.customerName}</span>
+                    <span className="text-[#374151] truncate">{o.customerName}</span>
                   </div>
                 ))}
             </div>
@@ -2143,35 +2255,35 @@ export const AdminPanel: React.FC = () => {
               type="text"
               value={bulkDeleteReason}
               onChange={e => setBulkDeleteReason(e.target.value)}
-              placeholder="আর্কাইভ করার কারণ (ঐচ্ছিক)"
-              className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-xl px-3 py-2"
+              placeholder={t('আর্কাইভ করার কারণ (ঐচ্ছিক)', 'Reason for archiving (optional)')}
+              className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-lg px-3 py-2"
             />
 
-            <label className="flex items-center gap-2 cursor-pointer text-rose-900">
+            <label className="flex items-center gap-2 cursor-pointer text-[#991b1b]">
               <input
                 type="checkbox"
                 checked={bulkDeleteConfirmCheck}
                 onChange={e => setBulkDeleteConfirmCheck(e.target.checked)}
-                className="accent-[#881337]"
+                className="accent-[#b91c1c]"
               />
-              <span>আমি নিশ্চিত যে এই অর্ডারগুলো আর্কাইভে সরাতে চাই</span>
+              <span>{t('আমি নিশ্চিত যে এই অর্ডারগুলো আর্কাইভে সরাতে চাই', 'I confirm moving these orders to archive')}</span>
             </label>
 
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowBulkDeleteOrdersModal(false)}
-                className="bg-[#faf9f7] border border-[#e6e3dd] text-gray-700 font-bold px-4 py-2 rounded-xl cursor-pointer"
+                className="bg-white border border-[#e6e3dd] text-[#374151] font-semibold px-4 py-2 rounded-lg cursor-pointer"
               >
-                বাতিল
+                {t('বাতিল', 'Cancel')}
               </button>
               <button
                 type="button"
                 disabled={!bulkDeleteConfirmCheck || bulkDeletingOrders}
                 onClick={handleBulkSoftDeleteConfirm}
-                className="bg-[#881337] text-white font-bold px-4 py-2 rounded-xl cursor-pointer disabled:opacity-40"
+                className="bg-[#b91c1c] hover:bg-[#991b1b] text-white font-semibold px-4 py-2 rounded-lg cursor-pointer disabled:opacity-40"
               >
-                {bulkDeletingOrders ? 'আর্কাইভ হচ্ছে...' : 'আর্কাইভে সরান'}
+                {bulkDeletingOrders ? t('আর্কাইভ হচ্ছে...', 'Archiving...') : t('আর্কাইভে সরান', 'Move to Archive')}
               </button>
             </div>
           </div>
@@ -2213,10 +2325,10 @@ export const AdminPanel: React.FC = () => {
       {/* Admin Toast Notification */}
       {adminToast && (
         <div
-          className={`fixed bottom-6 right-6 z-50 flex items-center space-x-2.5 text-white px-4 py-3 rounded-2xl shadow-2xl border text-xs animate-in slide-in-from-bottom-5 ${
+          className={`fixed bottom-6 right-6 z-50 flex items-center space-x-2.5 text-white px-4 py-3 rounded-xl shadow-md border text-xs animate-in slide-in-from-bottom-5 ${
             adminToast.type === 'error'
-              ? 'bg-rose-900 border-rose-700'
-              : 'bg-slate-900 border-slate-700'
+              ? 'bg-[#b91c1c] border-[#991b1b]'
+              : 'bg-[#111827] border-[#374151]'
           }`}
         >
           {adminToast.type === 'error' ? (

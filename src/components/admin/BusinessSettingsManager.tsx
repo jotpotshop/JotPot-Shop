@@ -40,6 +40,12 @@ import {
 } from '../../lib/r2Storage';
 import { FirebaseConnectionDiagnosticCard } from './FirebaseConnectionDiagnosticCard';
 import { R2StorageManagerPanel } from './R2StorageManagerPanel';
+import { HeroBannerFrame } from '../HeroBannerFrame';
+import {
+  BannerAspectInfo,
+  evaluateBannerAspect,
+  readImageFileDimensions,
+} from '../../utils/banner';
 
 export type SettingsSection =
   | 'general'
@@ -113,6 +119,14 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
     type: 'success' | 'error' | 'info';
     text: string;
   } | null>(null);
+  const [bannerPreviewMode, setBannerPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [bannerAspectMap, setBannerAspectMap] = useState<Record<string, BannerAspectInfo>>({});
+  const [pendingBannerUpload, setPendingBannerUpload] = useState<{
+    bannerId: string | number;
+    file: File;
+    previewUrl: string;
+    aspectInfo: BannerAspectInfo | null;
+  } | null>(null);
 
   const [logoUploading, setLogoUploading] = useState(false);
   const [mobileLogoUploading, setMobileLogoUploading] = useState(false);
@@ -139,7 +153,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
 
   const isSuperAdmin = currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN';
 
-  // Handle Hero Banner Image Upload
+  // Step 1: Select file and show full 3:1 pre-upload preview WITHOUT overwriting existing banner
   const handleBannerImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !activeUploadBannerId) return;
@@ -149,15 +163,48 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
         type: 'error',
         text: 'অনুমতি নেই: শুধুমাত্র Super Admin হিরো ব্যানার পরিবর্তন করতে পারবেন।',
       });
+      if (bannerFileInputRef.current) bannerFileInputRef.current.value = '';
       return;
     }
 
+    if (pendingBannerUpload?.previewUrl) {
+      URL.revokeObjectURL(pendingBannerUpload.previewUrl);
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    const dims = await readImageFileDimensions(file);
+    const aspectInfo = dims ? evaluateBannerAspect(dims.width, dims.height) : null;
+
+    setPendingBannerUpload({
+      bannerId: activeUploadBannerId,
+      file,
+      previewUrl,
+      aspectInfo,
+    });
+    setBannerStatusMessage(null);
+    setActiveUploadBannerId(null);
+    if (bannerFileInputRef.current) bannerFileInputRef.current.value = '';
+  };
+
+  const handleCancelPendingBanner = () => {
+    if (pendingBannerUpload?.previewUrl) {
+      URL.revokeObjectURL(pendingBannerUpload.previewUrl);
+    }
+    setPendingBannerUpload(null);
+  };
+
+  // Step 2: Confirm upload after inspecting the uncropped 3:1 Desktop/Mobile preview
+  const handleConfirmPendingBannerUpload = async () => {
+    if (!pendingBannerUpload || !isSuperAdmin) return;
+    const { bannerId, file, previewUrl, aspectInfo } = pendingBannerUpload;
+
     setIsUploadingBanner(true);
+    setActiveUploadBannerId(bannerId);
     setBannerStatusMessage(null);
 
     try {
-      const res = await uploadHeroBannerImage(file, String(activeUploadBannerId));
-      const target = heroBanners.find(b => b.id === activeUploadBannerId);
+      const res = await uploadHeroBannerImage(file, String(bannerId));
+      const target = heroBanners.find(b => b.id === bannerId);
       if (target) {
         const previousImage = target.image;
         const saveRes = await updateHeroBanner({
@@ -172,11 +219,25 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
         if (previousImage && previousImage !== res.downloadUrl) {
           cleanupUnusedR2Asset(previousImage, [res.downloadUrl]).catch(() => {});
         }
+        if (aspectInfo) {
+          setBannerAspectMap(prev => ({
+            ...prev,
+            [String(target.id)]: aspectInfo,
+          }));
+        }
+        const ratioNote =
+          aspectInfo && !aspectInfo.isRecommended3x1
+            ? ` ⚠️ অনুপাত ${aspectInfo.ratioLabel} (${aspectInfo.width}×${aspectInfo.height}) — ৩:১ (1500×500 px) সুপারিশকৃত; মূল ছবি ক্রপ করা হয়নি, সম্পূর্ণ ছবিই দেখাবে।`
+            : aspectInfo
+              ? ` (${aspectInfo.ratioLabel} • ${aspectInfo.width}×${aspectInfo.height})`
+              : '';
         setBannerStatusMessage({
-          type: 'success',
-          text: `হিরো ব্যানার ইমেজ সফলভাবে আপলোড ও সেভ হয়েছে! (${file.name}, ${(file.size / 1024).toFixed(0)} KB)`,
+          type: aspectInfo && !aspectInfo.isRecommended3x1 ? 'info' : 'success',
+          text: `হিরো ব্যানার ইমেজ সফলভাবে আপলোড ও সেভ হয়েছে! (${file.name}, ${(file.size / 1024).toFixed(0)} KB)${ratioNote}`,
         });
       }
+      URL.revokeObjectURL(previewUrl);
+      setPendingBannerUpload(null);
     } catch (err) {
       setBannerStatusMessage({
         type: 'error',
@@ -185,7 +246,6 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
     } finally {
       setIsUploadingBanner(false);
       setActiveUploadBannerId(null);
-      if (bannerFileInputRef.current) bannerFileInputRef.current.value = '';
     }
   };
 
@@ -1656,12 +1716,16 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
               className={`p-4 rounded-2xl border text-xs flex items-center justify-between shadow-xs ${
                 bannerStatusMessage.type === 'success'
                   ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#15803d] font-bold'
-                  : 'bg-[#fef2f2] border-[#fecaca] text-[#b91c1c] font-bold'
+                  : bannerStatusMessage.type === 'info'
+                    ? 'bg-[#fffbeb] border-[#fde68a] text-[#92400e] font-semibold'
+                    : 'bg-[#fef2f2] border-[#fecaca] text-[#b91c1c] font-bold'
               }`}
             >
               <div className="flex items-center space-x-2">
                 {bannerStatusMessage.type === 'success' ? (
                   <CheckCircle className="w-5 h-5 text-[#15803d] shrink-0" />
+                ) : bannerStatusMessage.type === 'info' ? (
+                  <AlertCircle className="w-5 h-5 text-[#b45309] shrink-0" />
                 ) : (
                   <AlertCircle className="w-5 h-5 text-[#b91c1c] shrink-0" />
                 )}
@@ -1678,7 +1742,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
           )}
 
           {/* HERO BANNER UPLOAD & SLIDER MANAGEMENT */}
-          <div className="bg-white rounded-3xl p-6 border border-[#e6e3dd] shadow-xs space-y-6 text-xs">
+          <div className="bg-white rounded-xl p-6 border border-[#e6e3dd] shadow-xs space-y-6 text-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#e6e3dd]">
               <div className="flex items-center space-x-3">
                 <div className="p-2.5 bg-[#faf9f7] border border-[#e6e3dd] text-[#111827] rounded-2xl">
@@ -1689,12 +1753,45 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                     {t('হিরো ব্যানার আপলোড ও কনফিগারেশন (Hero Banner Slides)', 'Hero Banner Upload & Management')}
                   </h3>
                   <p className="text-gray-600 text-xs leading-relaxed">
-                    হোমপেজের মূল স্লাইডার ব্যানার ছবি আপলোড, অফার টেক্সট, ডিসকাউন্ট ব্যাজ ও অ্যাকশন লিংক পরিবর্তন করুন
+                    সব হিরো ব্যানার <strong>3:1 Landscape</strong> অনুপাতে সম্পূর্ণ ছবি সহ (Zero Crop) প্রদর্শিত হয়।
+                    সুপারিশকৃত মাপ: <span className="font-mono font-semibold text-[#111827] tabular-nums">1500×500</span> px
+                    (বা <span className="font-mono font-semibold text-[#111827] tabular-nums">1800×600</span> /{' '}
+                    <span className="font-mono font-semibold text-[#111827] tabular-nums">1200×400</span>)।
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Desktop / Mobile Preview Toggle */}
+                <div
+                  role="group"
+                  aria-label="Banner preview viewport"
+                  className="inline-flex items-center bg-[#faf9f7] border border-[#e6e3dd] rounded-lg p-0.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setBannerPreviewMode('desktop')}
+                    className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                      bannerPreviewMode === 'desktop'
+                        ? 'bg-white text-[#111827] border border-[#e6e3dd]'
+                        : 'text-[#6b7280] hover:text-[#111827]'
+                    }`}
+                  >
+                    Desktop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBannerPreviewMode('mobile')}
+                    className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                      bannerPreviewMode === 'mobile'
+                        ? 'bg-white text-[#111827] border border-[#e6e3dd]'
+                        : 'text-[#6b7280] hover:text-[#111827]'
+                    }`}
+                  >
+                    Mobile
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={handleAddNewBanner}
@@ -1709,60 +1806,161 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
 
             {/* BANNERS LIST */}
             <div className="space-y-6">
-              {heroBanners.map((banner, index) => (
+              {heroBanners.map((banner, index) => {
+                const pending =
+                  pendingBannerUpload && pendingBannerUpload.bannerId === banner.id
+                    ? pendingBannerUpload
+                    : null;
+                const displaySrc = pending ? pending.previewUrl : banner.image;
+                const aspectMeta = pending ? pending.aspectInfo : bannerAspectMap[String(banner.id)];
+                return (
                 <div
                   key={banner.id}
-                  className="bg-[#faf9f7] rounded-3xl p-5 border border-[#e6e3dd] space-y-4 transition-colors"
+                  className="bg-[#faf9f7] rounded-xl p-5 border border-[#e6e3dd] space-y-4 transition-colors"
                 >
                   <div className="flex flex-col lg:flex-row gap-5">
-                    {/* Left: Banner Image Preview & Upload Button */}
-                    <div className="lg:w-72 shrink-0 space-y-3">
-                      <div className="relative rounded-2xl overflow-hidden aspect-video bg-[#111827] border border-[#e6e3dd] group">
-                        {banner.image ? (
-                          <img
-                            src={banner.image}
-                            alt={banner.titleEn}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 gap-1.5">
-                            <ImageIcon className="w-7 h-7" />
-                            <span className="text-[11px] font-medium">কোনো ব্যানার ছবি নেই</span>
-                          </div>
-                        )}
-                        <div className="absolute inset-x-0 bottom-0 bg-[#111827]/85 flex flex-col justify-end p-3 text-white border-t border-[#1f2937]">
-                          {banner.badgeBn && (
-                            <span className="text-[10px] font-bold text-amber-300 bg-[#1f2937] px-2 py-0.5 rounded-full self-start mb-1">
-                              {banner.badgeBn}
-                            </span>
-                          )}
-                          <span className="font-bold text-xs line-clamp-1">{banner.titleBn}</span>
-                        </div>
+                    {/* Left: Uniform 3:1 Full-Image Preview (Zero Crop) & Pre-Upload Confirmation */}
+                    <div
+                      className={`shrink-0 space-y-2.5 ${
+                        bannerPreviewMode === 'mobile' ? 'lg:w-64' : 'lg:w-96'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[#4b5563]">
+                          {pending
+                            ? bannerPreviewMode === 'mobile'
+                              ? 'Pre-Upload Mobile (3:1)'
+                              : 'Pre-Upload Desktop (3:1)'
+                            : bannerPreviewMode === 'mobile'
+                              ? 'Mobile Preview (3:1)'
+                              : 'Desktop Preview (3:1)'}
+                        </span>
+                        <span className="text-[10px] font-mono text-[#6b7280] tabular-nums">
+                          Full Image · No Crop
+                        </span>
                       </div>
 
-                      {/* Visible Banner Upload Button */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveUploadBannerId(banner.id);
-                          bannerFileInputRef.current?.click();
-                        }}
-                        disabled={isUploadingBanner || !isSuperAdmin}
-                        className="w-full bg-[#881337] hover:bg-[#6d0f2c] disabled:opacity-50 text-white font-bold py-2.5 px-3 min-h-[38px] rounded-xl flex items-center justify-center space-x-1.5 cursor-pointer text-xs transition-colors"
+                      <div
+                        className={`rounded-xl overflow-hidden border bg-white ${
+                          pending ? 'border-[#E5B928] ring-2 ring-[#E5B928]/25' : 'border-[#e6e3dd]'
+                        } ${
+                          bannerPreviewMode === 'mobile' ? 'max-w-[260px] mx-auto lg:mx-0' : 'w-full'
+                        }`}
                       >
-                        {isUploadingBanner && activeUploadBannerId === banner.id ? (
-                          <>
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                            <span>আপলোড হচ্ছে...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>ব্যানার ছবি আপলোড করুন</span>
-                          </>
+                        <HeroBannerFrame
+                          src={displaySrc}
+                          alt={banner.titleEn || banner.titleBn || `Slide ${index + 1}`}
+                          tone="dark"
+                          onImageMeta={info => {
+                            if (!pending) {
+                              setBannerAspectMap(prev => ({
+                                ...prev,
+                                [String(banner.id)]: info,
+                              }));
+                            }
+                          }}
+                          fallback={
+                            <div className="w-full h-full bg-[#111827] flex flex-col items-center justify-center text-gray-400 gap-1.5">
+                              <ImageIcon className="w-6 h-6" />
+                              <span className="text-[11px] font-medium">কোনো ব্যানার ছবি নেই</span>
+                            </div>
+                          }
+                        />
+                        {displaySrc && (banner.titleBn || banner.titleEn) && (
+                          <div className="bg-white border-t border-[#e6e3dd] px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-semibold text-[#111827] truncate">
+                              {banner.badgeBn ? (
+                                <span className="text-[#16834A] mr-1">{banner.badgeBn}</span>
+                              ) : null}
+                              {banner.titleBn || banner.titleEn}
+                            </span>
+                            {banner.ctaBn && (
+                              <span className="text-[9px] font-semibold bg-[#16834A] text-white px-1.5 py-0.5 rounded shrink-0">
+                                {banner.ctaBn}
+                              </span>
+                            )}
+                          </div>
                         )}
-                      </button>
+                      </div>
+
+                      {/* Aspect Ratio Status & Non-Destructive Warning */}
+                      {displaySrc && aspectMeta && (
+                        <div
+                          className={`rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
+                            aspectMeta.isRecommended3x1
+                              ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#16834A]'
+                              : 'bg-[#fffbeb] border-[#fde68a] text-[#92400e]'
+                          }`}
+                        >
+                          {aspectMeta.isRecommended3x1 ? (
+                            <p className="font-semibold tabular-nums">
+                              ✓ সঠিক অনুপাত: {aspectMeta.ratioLabel} ({aspectMeta.width}×{aspectMeta.height} px)
+                            </p>
+                          ) : (
+                            <div className="space-y-0.5">
+                              <p className="font-semibold tabular-nums">
+                                ⚠ অনুপাত সতর্কতা: {aspectMeta.ratioLabel} ({aspectMeta.width}×{aspectMeta.height} px)
+                              </p>
+                              <p className="text-[10px]">
+                                সেরা দেখানোর জন্য 3:1 (1500×500 px) ছবি ব্যবহার করুন। মূল ছবি ক্রপ করা হবে না — সম্পূর্ণ ছবিটিই দেখাবে।
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Pre-Upload Confirm / Cancel OR Select Image Button */}
+                      {pending ? (
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] text-[#4b5563] truncate">
+                            নির্বাচিত ফাইল: <strong>{pending.file.name}</strong> ({(pending.file.size / 1024).toFixed(0)} KB)
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={handleConfirmPendingBannerUpload}
+                              disabled={isUploadingBanner || !isSuperAdmin}
+                              className="flex-1 bg-[#16834A] hover:bg-[#146e3e] disabled:opacity-50 text-white font-bold py-2 px-3 min-h-[38px] rounded-xl flex items-center justify-center gap-1.5 cursor-pointer text-xs transition-colors"
+                            >
+                              {isUploadingBanner && activeUploadBannerId === banner.id ? (
+                                <>
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                  <span>আপলোড হচ্ছে...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>আপলোড নিশ্চিত করুন</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleCancelPendingBanner}
+                              disabled={isUploadingBanner}
+                              className="bg-white hover:bg-gray-50 border border-[#e6e3dd] text-[#374151] font-semibold px-3 py-2 min-h-[38px] rounded-xl cursor-pointer text-xs"
+                            >
+                              বাতিল
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveUploadBannerId(banner.id);
+                            bannerFileInputRef.current?.click();
+                          }}
+                          disabled={isUploadingBanner || !isSuperAdmin}
+                          className="w-full bg-[#881337] hover:bg-[#6d0f2c] disabled:opacity-50 text-white font-bold py-2.5 px-3 min-h-[38px] rounded-xl flex items-center justify-center space-x-1.5 cursor-pointer text-xs transition-colors"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>নতুন ব্যানার নির্বাচন ও প্রিভিউ</span>
+                        </button>
+                      )}
+                      <p className="text-[10px] text-[#6b7280] text-center tabular-nums">
+                        Recommended: 3:1 · 1500×500 px · মূল অনুপাত অক্ষত থাকবে
+                      </p>
                     </div>
 
                     {/* Right: Banner Information & Controls */}
@@ -1930,7 +2128,8 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

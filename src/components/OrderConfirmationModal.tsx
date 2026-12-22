@@ -77,7 +77,7 @@ export const OrderConfirmationModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label={t('আপনার অর্ডার সফলভাবে সম্পন্ন হয়েছে', 'Order Placed Successfully')}
-        className="relative bg-white rounded-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto shadow-2xl my-auto border border-[#e6e3dd] text-center p-5 sm:p-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        className="relative bg-white rounded-xl w-full max-w-lg max-h-[92dvh] overflow-y-auto my-auto border border-[#e6e3dd] text-center p-5 sm:p-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
       >
         <button
           type="button"
@@ -108,7 +108,7 @@ export const OrderConfirmationModal: React.FC = () => {
           <div className="flex flex-wrap justify-between items-center gap-2 pb-2.5 border-b border-[#e6e3dd]">
             <span className="text-gray-500 font-medium">{t('অর্ডার আইডি:', 'Order ID:')}</span>
             <div className="flex items-center gap-2 min-w-0">
-              <span className="font-mono font-bold text-[#881337] text-xs sm:text-sm break-all">
+              <span className="font-mono font-bold text-[#15803d] text-xs sm:text-sm break-all">
                 {order.id}
               </span>
               <button
@@ -158,11 +158,43 @@ export const OrderConfirmationModal: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex justify-between gap-3 pt-2.5 border-t border-[#e6e3dd] text-sm font-bold text-[#111827]">
-            <span>{t('সর্বমোট মূল্য:', 'Total Amount:')}</span>
-            <span className="text-[#881337] text-right break-words">
-              {formatPrice(order.totalAmount)}
-            </span>
+          <div className="pt-2.5 border-t border-[#e6e3dd] space-y-1.5">
+            <div className="flex justify-between gap-3 text-gray-600">
+              <span>{t('পণ্যের মূল্য (সাবটোটাল):', 'Subtotal:')}</span>
+              <span className="font-semibold text-[#111827] text-right">
+                {formatPrice(
+                  typeof order.subtotal === 'number' && Number.isFinite(order.subtotal) && order.subtotal > 0
+                    ? order.subtotal
+                    : Math.max(0, order.totalAmount - (Number(order.deliveryFee) || 0) + (Number(order.discount) || 0))
+                )}
+              </span>
+            </div>
+
+            {Number(order.discount) > 0 && (
+              <div className="flex justify-between gap-3 text-[#15803d] font-medium">
+                <span>
+                  {t('ডিসকাউন্ট:', 'Discount:')}
+                  {order.couponCode ? ` (${order.couponCode})` : ''}
+                </span>
+                <span className="text-right">−{formatPrice(Number(order.discount) || 0)}</span>
+              </div>
+            )}
+
+            <div className="flex justify-between gap-3 text-gray-600">
+              <span>{t('ডেলিভারি চার্জ:', 'Delivery Charge:')}</span>
+              <span className="font-semibold text-[#111827] text-right">
+                {(Number(order.deliveryFee) || 0) === 0
+                  ? t('ফ্রি', 'Free')
+                  : formatPrice(Number(order.deliveryFee) || 0)}
+              </span>
+            </div>
+
+            <div className="flex justify-between gap-3 pt-2 border-t border-[#e6e3dd] text-sm font-bold text-[#111827]">
+              <span>{t('সর্বমোট মূল্য:', 'Total Amount:')}</span>
+              <span className="price-highlight text-base text-right break-words">
+                {formatPrice(order.totalAmount)}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -192,7 +224,7 @@ export const OrderConfirmationModal: React.FC = () => {
           <button
             type="button"
             onClick={handleTrackNow}
-            className="w-full bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-sm py-3 min-h-[46px] rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            className="w-full bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm py-3 min-h-[46px] rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <Truck className="w-4 h-4" />
             <span>{t('অর্ডার ট্র্যাক করুন', 'Track Order Status')}</span>

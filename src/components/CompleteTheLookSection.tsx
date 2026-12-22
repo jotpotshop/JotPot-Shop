@@ -87,11 +87,11 @@ export const CompleteTheLookSection: React.FC = () => {
 
           <button
             disabled={!isBundleInStock}
-            onClick={() => addBundleToCart(bundle.productIds, bundle.bundlePrice)}
-            className={`mt-3 font-semibold text-xs sm:text-sm px-5 py-2.5 min-h-[42px] rounded-xl flex items-center space-x-2 transition-colors ${
+            onClick={() => addBundleToCart(bundle.productIds, bundle.bundlePrice, bundle.id)}
+            className={`mt-3 font-semibold text-xs sm:text-sm px-5 py-2.5 min-h-[42px] rounded-lg flex items-center space-x-2 transition-colors ${
               !isBundleInStock
                 ? 'bg-gray-800 text-gray-500 cursor-not-allowed border border-gray-700'
-                : 'bg-[#881337] hover:bg-[#9f1239] text-white cursor-pointer'
+                : 'bg-[#15803d] hover:bg-[#166534] text-white cursor-pointer'
             }`}
           >
             <ShoppingBag className="w-4 h-4" />

@@ -151,12 +151,16 @@ import {
   FirestoreWriteResult,
   FirebaseConnectionDiagnostic,
   FIREBASE_PROJECT_INFO,
+  auth,
 } from '../lib/firebase';
 import { bookSteadfastConsignment } from '../services/courierService';
 import { getAvailableStock } from '../utils/inventory';
 import {
   normalizeVariant,
   isSameCartVariant,
+  isBundleCartItem,
+  resolveCartItemPricing,
+  expandOrderItemsForStock,
   mergeCartItems,
   calculateDeliveryFee,
   calculateCouponDiscount,
@@ -204,10 +208,10 @@ interface ShopContextType {
   startBuyNow: (product: Product, quantity?: number, color?: string, size?: string) => boolean;
   clearBuyNow: () => void;
   addToCart: (product: Product, quantity?: number, color?: string, size?: string) => boolean;
-  removeFromCart: (productId: string, color?: string, size?: string) => void;
-  updateCartQuantity: (productId: string, quantity: number, color?: string, size?: string) => void;
+  removeFromCart: (productId: string, color?: string, size?: string, bundleId?: string) => void;
+  updateCartQuantity: (productId: string, quantity: number, color?: string, size?: string, bundleId?: string) => void;
   clearCart: () => void;
-  addBundleToCart: (productIds: string[], bundleDiscountPrice: number) => void;
+  addBundleToCart: (productIds: string[], bundleDiscountPrice: number, bundleId?: string) => void;
 
   // Wishlist
   wishlist: string[];
@@ -264,6 +268,17 @@ interface ShopContextType {
     isBuyNow?: boolean;
   }) => Promise<{ success: boolean; order?: Order; error?: string }>;
   updateOrderStatus: (orderId: string, status: OrderStatus, reason?: string) => Promise<FirestoreWriteResult>;
+  updateOrderTrackingInfo: (
+    orderId: string,
+    info: {
+      courierName?: string;
+      consignmentId?: string;
+      trackingCode?: string;
+      trackingUrl?: string;
+      courierStatus?: string;
+      note?: string;
+    }
+  ) => Promise<FirestoreWriteResult>;
   updateOrderAdminNotes: (orderId: string, notes: string) => Promise<FirestoreWriteResult>;
   softDeleteOrders: (orderIds: string[], reason?: string) => Promise<FirestoreWriteResult>;
   restoreOrders: (orderIds: string[]) => Promise<FirestoreWriteResult>;
@@ -464,9 +479,10 @@ export const getCustomerCartStorageKey = (phoneOrEmail?: string): string => {
 export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<Language>(() => {
     try {
-      return (localStorage.getItem('jps_lang') as Language) || 'bn';
+      const saved = localStorage.getItem('jps_lang');
+      return saved === 'bn' ? 'bn' : 'en';
     } catch {
-      return 'bn';
+      return 'en';
     }
   });
 
@@ -1345,6 +1361,9 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Persistence
   useEffect(() => {
     localStorage.setItem('jps_lang', language);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = language === 'bn' ? 'bn' : 'en';
+    }
   }, [language]);
 
   useEffect(() => {
@@ -1617,18 +1636,71 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return true;
   };
 
-  const removeFromCart = (productId: string, color?: string, size?: string) => {
+  const removeFromCart = (productId: string, color?: string, size?: string, bundleId?: string) => {
     setCart(prev =>
-      prev.filter(item => !isSameCartVariant(item, productId, color, size))
+      prev.filter(item => !isSameCartVariant(item, productId, color, size, bundleId))
     );
   };
 
-  const updateCartQuantity = (productId: string, quantity: number, color?: string, size?: string) => {
+  const updateCartQuantity = (
+    productId: string,
+    quantity: number,
+    color?: string,
+    size?: string,
+    bundleId?: string
+  ) => {
     const cleanQty = Math.floor(Number(quantity) || 0);
     if (cleanQty <= 0) {
-      removeFromCart(productId, color, size);
+      removeFromCart(productId, color, size, bundleId);
       return;
     }
+
+    const cleanBundleId = normalizeVariant(bundleId);
+    if (cleanBundleId) {
+      const existingBundleItem = cart.find(item =>
+        isSameCartVariant(item, productId, color, size, cleanBundleId)
+      );
+      if (!existingBundleItem) return;
+      const pricing = resolveCartItemPricing(existingBundleItem, products, bundles);
+      const available = pricing.availableStock;
+
+      if (cleanQty > available) {
+        showToast(
+          language === 'bn'
+            ? `দুঃখিত, এই বান্ডেলের জন্য স্টকে মাত্র ${available}টি সেট অবশিষ্ট আছে!`
+            : `Sorry, only ${available} bundle sets left in stock!`,
+          'warning'
+        );
+      }
+
+      const finalQty = Math.min(Math.max(1, cleanQty), available);
+      if (finalQty <= 0) {
+        removeFromCart(productId, color, size, cleanBundleId);
+        return;
+      }
+
+      setCart(prev =>
+        prev.map(item => {
+          if (isSameCartVariant(item, productId, color, size, cleanBundleId)) {
+            return {
+              ...item,
+              quantity: finalQty,
+              unitPrice: pricing.unitPrice,
+              bundleRegularPrice: pricing.regularPrice,
+              product: { ...pricing.product, price: pricing.unitPrice },
+              bundleTitle: pricing.displayName,
+              bundleTitleBn: pricing.displayNameBn,
+              bundleProductIds: pricing.bundle?.productIds
+                ? [...pricing.bundle.productIds]
+                : item.bundleProductIds,
+            };
+          }
+          return item;
+        })
+      );
+      return;
+    }
+
     const targetColor = normalizeVariant(color);
     const targetSize = normalizeVariant(size);
     const liveProd = products.find(p => p.id === productId);
@@ -1691,12 +1763,64 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const addBundleToCart = (productIds: string[], _bundleDiscountPrice: number) => {
-    const itemsToAdd = products.filter(p => productIds.includes(p.id) && p.isPublished !== false);
-    const outOfStockItems = itemsToAdd.filter(p => getAvailableStock(p) <= 0);
+  const addBundleToCart = (
+    productIds: string[],
+    _bundleDiscountPrice: number,
+    bundleId?: string
+  ) => {
+    const matchedBundle = bundleId
+      ? bundles.find(b => b.id === bundleId)
+      : bundles.find(
+          b =>
+            b.isActive !== false &&
+            Array.isArray(b.productIds) &&
+            b.productIds.length === productIds.length &&
+            b.productIds.every(id => productIds.includes(id))
+        );
 
-    if (outOfStockItems.length > 0) {
-      const names = outOfStockItems.map(p => `"${p.nameBn || p.name}"`).join(', ');
+    if (!matchedBundle || matchedBundle.isActive === false) {
+      showToast(
+        language === 'bn'
+          ? 'দুঃখিত, এই কম্বো বান্ডেলটি বর্তমানে উপলব্ধ নয়।'
+          : 'Sorry, this combo bundle is currently unavailable.',
+        'error'
+      );
+      return;
+    }
+
+    const targetIds = Array.isArray(matchedBundle.productIds) ? matchedBundle.productIds : [];
+    const itemsToAdd = targetIds
+      .map(id => products.find(p => p.id === id))
+      .filter((p): p is Product => Boolean(p));
+
+    if (itemsToAdd.length !== targetIds.length || itemsToAdd.some(p => p.isPublished === false)) {
+      showToast(
+        language === 'bn'
+          ? 'বান্ডেলের কিছু পণ্য বর্তমানে বিক্রয়ের জন্য উপলব্ধ নয়।'
+          : 'Some products in this bundle are currently unavailable.',
+        'error'
+      );
+      return;
+    }
+
+    const candidateItem: CartItem = {
+      product: { ...itemsToAdd[0], price: Math.max(0, Math.round(Number(matchedBundle.bundlePrice) || 0)) },
+      quantity: 1,
+      unitPrice: Math.max(0, Math.round(Number(matchedBundle.bundlePrice) || 0)),
+      isBundle: true,
+      bundleId: matchedBundle.id,
+      bundleTitle: matchedBundle.title || itemsToAdd[0].name,
+      bundleTitleBn: matchedBundle.titleBn || matchedBundle.title || itemsToAdd[0].nameBn,
+      bundleProductIds: [...targetIds],
+      bundleRegularPrice:
+        Number(matchedBundle.regularPrice) > 0
+          ? Number(matchedBundle.regularPrice)
+          : itemsToAdd.reduce((sum, p) => sum + Math.max(0, Number(p.price) || 0), 0),
+    };
+
+    const pricing = resolveCartItemPricing(candidateItem, products, bundles);
+    if (pricing.availableStock <= 0) {
+      const names = pricing.outOfStockNames.map(n => `"${n}"`).join(', ');
       showToast(
         language === 'bn'
           ? `বান্ডেলের কিছু পণ্য (${names}) স্টক আউট থাকায় যোগ করা যায়নি।`
@@ -1706,9 +1830,40 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    itemsToAdd.forEach(p => {
-      addToCart(p, 1, p.colors?.[0], p.sizes?.[0]);
+    setCart(prev => {
+      const idx = prev.findIndex(item =>
+        isSameCartVariant(item, candidateItem.product.id, undefined, undefined, matchedBundle.id)
+      );
+      if (idx > -1) {
+        const nextQty = Math.min(pricing.availableStock, prev[idx].quantity + 1);
+        const next = [...prev];
+        next[idx] = {
+          ...candidateItem,
+          unitPrice: pricing.unitPrice,
+          bundleRegularPrice: pricing.regularPrice,
+          product: { ...pricing.product, price: pricing.unitPrice },
+          quantity: nextQty,
+        };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          ...candidateItem,
+          unitPrice: pricing.unitPrice,
+          bundleRegularPrice: pricing.regularPrice,
+          product: { ...pricing.product, price: pricing.unitPrice },
+          quantity: 1,
+        },
+      ];
     });
+
+    showToast(
+      language === 'bn'
+        ? `✓ "${pricing.displayNameBn}" (${formatPrice(pricing.unitPrice)}) আপনার ব্যাগে যোগ হয়েছে!`
+        : `✓ Added "${pricing.displayName}" (${formatPrice(pricing.unitPrice)}) to your bag!`,
+      'success'
+    );
     setActiveModal('cart');
   };
 
@@ -1750,20 +1905,21 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
-  // Live Cart Math (never relies on stale localStorage price snapshots)
+  // Live Cart Math (never relies on stale localStorage price snapshots; honors authoritative bundle prices)
   const cartItemCount = cart.reduce((sum, item) => sum + Math.max(0, Number(item.quantity) || 0), 0);
   const cartSubtotal = cart.reduce((sum, item) => {
-    const liveProd = products.find(p => p.id === item.product.id) || item.product;
-    const unitPrice = Math.max(0, Number(liveProd.price) || 0);
-    return sum + unitPrice * item.quantity;
+    const pricing = resolveCartItemPricing(item, products, bundles);
+    return sum + pricing.unitPrice * item.quantity;
   }, 0);
 
   const cartCouponItems: CouponValidationItem[] = cart.map(item => {
-    const liveProd = products.find(p => p.id === item.product.id) || item.product;
+    const pricing = resolveCartItemPricing(item, products, bundles);
     return {
-      productId: liveProd.id,
-      category: liveProd.category,
-      price: Math.max(0, Number(liveProd.price) || 0),
+      productId: pricing.product.id,
+      category: pricing.product.category,
+      bundleProductIds: pricing.isBundle ? pricing.bundle?.productIds || item.bundleProductIds : undefined,
+      bundleCategories: pricing.isBundle ? pricing.bundleProducts.map(p => p.category) : undefined,
+      price: pricing.unitPrice,
       quantity: item.quantity,
     };
   });
@@ -1964,25 +2120,60 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     inFlightCheckoutRef.current = true;
     try {
-      // Resolve live product snapshots so prices/stock are always current
+      // Resolve live product & bundle snapshots so prices/stock are always authoritative
       const resolvedItems: CartItem[] = sourceItems.map(ci => {
-        const liveProd = products.find(prod => prod.id === ci.product.id) || ci.product;
+        const pricing = resolveCartItemPricing(ci, products, bundles);
+        if (pricing.isBundle) {
+          return {
+            ...ci,
+            product: { ...pricing.product, price: pricing.unitPrice },
+            unitPrice: pricing.unitPrice,
+            isBundle: true,
+            bundleId: pricing.bundle?.id || ci.bundleId,
+            bundleTitle: pricing.displayName,
+            bundleTitleBn: pricing.displayNameBn,
+            bundleProductIds: pricing.bundle?.productIds
+              ? [...pricing.bundle.productIds]
+              : ci.bundleProductIds,
+            bundleRegularPrice: pricing.regularPrice,
+            selectedColor: undefined,
+            selectedSize: undefined,
+          };
+        }
         return {
           ...ci,
-          product: liveProd,
+          product: pricing.product,
+          unitPrice: pricing.unitPrice,
           selectedColor: normalizeVariant(ci.selectedColor) || undefined,
           selectedSize: normalizeVariant(ci.selectedSize) || undefined,
         };
       });
 
       const orderSubtotal = resolvedItems.reduce(
-        (sum, item) => sum + Math.max(0, Number(item.product.price) || 0) * item.quantity,
+        (sum, item) =>
+          sum +
+          (typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+            ? item.unitPrice
+            : Math.max(0, Number(item.product.price) || 0)) *
+            item.quantity,
         0
       );
 
+      const orderCouponItems: CouponValidationItem[] = resolvedItems.map(item => {
+        const pricing = resolveCartItemPricing(item, products, bundles);
+        return {
+          productId: pricing.product.id,
+          category: pricing.product.category,
+          bundleProductIds: pricing.isBundle ? pricing.bundle?.productIds || item.bundleProductIds : undefined,
+          bundleCategories: pricing.isBundle ? pricing.bundleProducts.map(p => p.category) : undefined,
+          price: pricing.unitPrice,
+          quantity: item.quantity,
+        };
+      });
+
       const effectiveCoupon =
         orderData.couponOverride !== undefined ? orderData.couponOverride : appliedCoupon;
-      const orderDiscount = calculateCouponDiscount(orderSubtotal, effectiveCoupon);
+      const orderDiscount = calculateCouponDiscount(orderSubtotal, effectiveCoupon, orderCouponItems);
 
       const deliveryCharge = calculateDeliveryFee(
         orderSubtotal,
@@ -2084,17 +2275,35 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const newOrder = cleanFirestorePayload(rawOrder) as Order;
 
-      // Step 1: Pre-validate against current local stock & published state
-      const clientIssues = resolvedItems.filter(ci => {
-        const p = products.find(prod => prod.id === ci.product.id) || ci.product;
-        if (p.isPublished === false) return true;
-        return getAvailableStock(p, ci.selectedColor, ci.selectedSize) < ci.quantity;
-      });
+      // Step 1: Pre-validate against current local stock & published state (including bundle constituents)
+      const clientIssues: string[] = [];
+      const localDemand = new Map<string, number>();
+      for (const ci of resolvedItems) {
+        const pricing = resolveCartItemPricing(ci, products, bundles);
+        if (!pricing.existsInCatalog || pricing.isUnpublished || pricing.availableStock < ci.quantity) {
+          clientIssues.push(
+            `"${language === 'bn' ? pricing.displayNameBn : pricing.displayName}"`
+          );
+        }
+        if (isBundleCartItem(ci) && Array.isArray(ci.bundleProductIds)) {
+          for (const pid of ci.bundleProductIds) {
+            localDemand.set(pid, (localDemand.get(pid) || 0) + ci.quantity);
+          }
+        } else {
+          localDemand.set(ci.product.id, (localDemand.get(ci.product.id) || 0) + ci.quantity);
+        }
+      }
+      if (clientIssues.length === 0) {
+        for (const [pid, qtyNeeded] of localDemand.entries()) {
+          const p = products.find(prod => prod.id === pid);
+          if (p && Math.max(0, Number(p.stock) || 0) < qtyNeeded) {
+            clientIssues.push(`"${p.nameBn || p.name}"`);
+          }
+        }
+      }
 
       if (clientIssues.length > 0) {
-        const issues = clientIssues
-          .map(ci => `"${ci.product.nameBn || ci.product.name}"`)
-          .join(', ');
+        const issues = clientIssues.join(', ');
         return {
           success: false,
           error:
@@ -2104,7 +2313,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
 
-      // Step 2: Authoritative Firestore checkout (recomputes live prices, coupon, delivery & stock)
+      // Step 2: Authoritative Firestore checkout (recomputes live prices, bundles, coupon, delivery & stock)
       const checkoutResult = await executeAtomicOrderCheckout(
         newOrder,
         adminUser?.email || MASTER_SUPER_ADMIN_EMAIL,
@@ -2124,10 +2333,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const confirmedOrder = checkoutResult.order || newOrder;
 
-      // Step 3: Optimistically decrement stock for ALL matching variant items in confirmedOrder
+      // Step 3: Optimistically decrement stock for ALL matching products (expanding bundles into constituents)
+      const expandedOrdered = expandOrderItemsForStock(confirmedOrder.items);
       setProducts(prev =>
         prev.map(p => {
-          const orderedForProduct = confirmedOrder.items.filter(ci => ci.product.id === p.id);
+          const orderedForProduct = expandedOrdered.filter(d => d.productId === p.id);
           if (orderedForProduct.length === 0) return p;
 
           let newStock = p.stock;
@@ -2664,10 +2874,13 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const prevStatus = existing?.status;
     const actorName = adminUser?.name || currentRole;
     const actorRole = adminUser?.role || currentRole;
+    const actorUid = adminUser?.id || auth.currentUser?.uid || '';
+    const now = new Date();
     const dateStr =
-      new Date().toLocaleDateString('en-GB') +
+      now.toLocaleDateString('en-GB') +
       ' ' +
-      new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const trimmedNote = reason?.trim() || '';
 
     const res = await syncOrders(
       prev =>
@@ -2675,14 +2888,13 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (ord.id !== orderId) return ord;
 
           const statusBn = getStatusLabelBn(status);
-          const desc = reason
-            ? `Status changed to ${status} by ${actorName}. Reason: ${reason}`
+          const desc = trimmedNote
+            ? `Status changed to ${status} by ${actorName}. Note: ${trimmedNote}`
             : `Status updated to ${status} by ${actorName}`;
-          const descBn = reason
-            ? `স্ট্যাটাস "${statusBn}" এ পরিবর্তন করেছেন ${actorName}। কারণ: ${reason}`
+          const descBn = trimmedNote
+            ? `স্ট্যাটাস "${statusBn}" এ পরিবর্তন করেছেন ${actorName}। নোট: ${trimmedNote}`
             : `স্ট্যাটাস "${statusBn}" এ আপডেট করেছেন ${actorName}`;
 
-          const existingIdx = ord.timeline.findIndex(step => step.status === status);
           const updatedStep: OrderTimelineStep = {
             status,
             statusBn,
@@ -2692,20 +2904,25 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
             descriptionBn: descBn,
             actor: actorName,
             actorRole,
+            ...(actorUid ? { actorUid } : {}),
+            isoTimestamp: now.toISOString(),
+            ...(trimmedNote ? { note: trimmedNote } : {}),
           };
 
-          const updatedTimeline =
-            existingIdx >= 0
-              ? ord.timeline.map((step, i) => (i === existingIdx ? updatedStep : step))
-              : [...ord.timeline, updatedStep];
+          // Preserve full status history chronologically by appending each update
+          const priorTimeline = Array.isArray(ord.timeline) ? ord.timeline : [];
+          const updatedTimeline = [...priorTimeline, updatedStep];
 
           return {
             ...ord,
             status,
-            cancelReason: status === 'Cancelled' ? reason || ord.cancelReason : ord.cancelReason,
-            holdReason: status === 'On Hold' ? reason || ord.holdReason : ord.holdReason,
+            cancelReason: status === 'Cancelled' ? trimmedNote || ord.cancelReason : ord.cancelReason,
+            holdReason: status === 'On Hold' ? trimmedNote || ord.holdReason : ord.holdReason,
             timeline: updatedTimeline,
-            paymentStatus: status === 'Delivered' ? 'Paid' : ord.paymentStatus,
+            paymentStatus:
+              status === 'Delivered' && ord.paymentMethod === 'cod'
+                ? 'Paid'
+                : ord.paymentStatus,
           };
         }),
       orderId
@@ -2718,7 +2935,147 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         action: 'status_change',
         previousValue: prevStatus,
         newValue: status,
-        reason,
+        reason: trimmedNote || undefined,
+      }).catch(() => {});
+    }
+    return res;
+  };
+
+  const updateOrderTrackingInfo = async (
+    orderId: string,
+    info: {
+      courierName?: string;
+      consignmentId?: string;
+      trackingCode?: string;
+      trackingUrl?: string;
+      courierStatus?: string;
+      note?: string;
+    }
+  ): Promise<FirestoreWriteResult> => {
+    const existing = orders.find(o => o.id === orderId);
+    const actorName = adminUser?.name || currentRole;
+    const actorRole = adminUser?.role || currentRole;
+    const actorUid = adminUser?.id || auth.currentUser?.uid || '';
+    const now = new Date();
+    const dateStr =
+      now.toLocaleDateString('en-GB') +
+      ' ' +
+      now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    const cleanCourier = (info.courierName ?? '').trim();
+    const cleanCid = (info.consignmentId ?? '').trim();
+    const cleanCode = (info.trackingCode ?? '').trim();
+    const cleanUrl = (info.trackingUrl ?? '').trim();
+    const cleanNote = (info.note ?? '').trim();
+
+    const safeUrl =
+      cleanUrl && /^https?:\/\//i.test(cleanUrl)
+        ? cleanUrl
+        : cleanCourier.toLowerCase().includes('steadfast') && cleanCode
+          ? `https://steadfast.com.bd/t/${encodeURIComponent(cleanCode)}`
+          : cleanUrl
+            ? ''
+            : '';
+
+    const courierNameBnMap: Record<string, string> = {
+      Steadfast: 'স্টেডফাস্ট কুরিয়ার',
+      RedX: 'রেডএক্স',
+      Pathao: 'পাঠাও কুরিয়ার',
+      Paperfly: 'পেপারফ্লাই',
+      Sundarban: 'সুন্দরবন কুরিয়ার',
+      eCourier: 'ই-কুরিয়ার',
+    };
+
+    const res = await syncOrders(
+      prev =>
+        prev.map(ord => {
+          if (ord.id !== orderId) return ord;
+
+          const effectiveCourier = cleanCourier || ord.courierInfo?.courierName || ord.courier || 'Steadfast';
+          const effectiveCid = info.consignmentId !== undefined ? cleanCid : ord.courierInfo?.consignmentId || '';
+          const effectiveCode = info.trackingCode !== undefined ? cleanCode : ord.courierInfo?.trackingCode || ord.trackingNumber || '';
+          const effectiveUrl =
+            info.trackingUrl !== undefined
+              ? safeUrl
+              : ord.courierInfo?.trackingUrl || safeUrl || '';
+          const effectiveCourierStatus =
+            (info.courierStatus as NonNullable<Order['courierInfo']>['courierStatus']) ||
+            ord.courierInfo?.courierStatus ||
+            'Pending Pickup';
+
+          const nextCourierInfo: NonNullable<Order['courierInfo']> = {
+            courierName: (effectiveCourier || 'Steadfast') as NonNullable<Order['courierInfo']>['courierName'],
+            courierNameBn:
+              courierNameBnMap[effectiveCourier] ||
+              ord.courierInfo?.courierNameBn ||
+              effectiveCourier,
+            consignmentId: effectiveCid,
+            trackingCode: effectiveCode,
+            trackingUrl: effectiveUrl,
+            courierStatus: effectiveCourierStatus,
+            weightKg: ord.courierInfo?.weightKg ?? 0.5,
+            codAmount:
+              ord.courierInfo?.codAmount ??
+              (ord.paymentMethod === 'cod' && ord.paymentStatus !== 'Paid' ? ord.totalAmount : 0),
+            shippingCharge: ord.courierInfo?.shippingCharge ?? ord.deliveryFee ?? 0,
+            dispatchedDate: ord.courierInfo?.dispatchedDate || dateStr,
+            ...(cleanNote
+              ? { specialInstructions: cleanNote }
+              : ord.courierInfo?.specialInstructions
+                ? { specialInstructions: ord.courierInfo.specialInstructions }
+                : {}),
+            ...(ord.courierInfo?.hubName ? { hubName: ord.courierInfo.hubName } : {}),
+          };
+
+          const priorTimeline = Array.isArray(ord.timeline) ? ord.timeline : [];
+          const trackingParts = [
+            effectiveCourier ? `Courier: ${effectiveCourier}` : '',
+            effectiveCid ? `CID: ${effectiveCid}` : '',
+            effectiveCode ? `Code: ${effectiveCode}` : '',
+          ].filter(Boolean);
+
+          const noteEntry: OrderTimelineStep | null =
+            cleanNote || trackingParts.length > 0
+              ? {
+                  status: ord.status,
+                  statusBn: getStatusLabelBn(ord.status),
+                  date: dateStr,
+                  completed: true,
+                  description: cleanNote
+                    ? `Tracking updated (${trackingParts.join(', ')}). Note: ${cleanNote}`
+                    : `Tracking info updated (${trackingParts.join(', ')}) by ${actorName}.`,
+                  descriptionBn: cleanNote
+                    ? `ট্র্যাকিং তথ্য আপডেট (${trackingParts.join(', ')})। নোট: ${cleanNote}`
+                    : `ট্র্যাকিং তথ্য আপডেট করেছেন ${actorName} (${trackingParts.join(', ')})।`,
+                  actor: actorName,
+                  actorRole,
+                  ...(actorUid ? { actorUid } : {}),
+                  isoTimestamp: now.toISOString(),
+                  ...(cleanNote ? { note: cleanNote } : {}),
+                }
+              : null;
+
+          return {
+            ...ord,
+            courier: effectiveCourier,
+            trackingNumber: effectiveCode,
+            courierInfo: nextCourierInfo,
+            timeline: noteEntry ? [...priorTimeline, noteEntry] : priorTimeline,
+          };
+        }),
+      orderId
+    );
+
+    if (res.success && existing) {
+      appendOrderAuditLog({
+        orderId,
+        customerName: existing.customerName,
+        action: 'note_updated',
+        newValue: [cleanCourier, cleanCid && `CID:${cleanCid}`, cleanCode && `Code:${cleanCode}`, cleanNote]
+          .filter(Boolean)
+          .join(' | ')
+          .slice(0, 200),
+        reason: cleanNote || 'Courier tracking updated',
       }).catch(() => {});
     }
     return res;
@@ -3257,7 +3614,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Prefer saved customer cart base, fall back to remote Firestore cart, then merge guest items without duplicates
     const customerBase = localCustCart.length > 0 ? localCustCart : remoteCustCart;
-    const mergedCart = mergeCartItems(customerBase, guestCart, products);
+    const mergedCart = mergeCartItems(customerBase, guestCart, products, bundles);
 
     // Always clear guest and legacy cart once logged in
     localStorage.removeItem('jps_cart_guest');
@@ -4468,6 +4825,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         orders,
         placeOrder,
         updateOrderStatus,
+        updateOrderTrackingInfo,
         updateOrderAdminNotes,
         softDeleteOrders,
         restoreOrders,

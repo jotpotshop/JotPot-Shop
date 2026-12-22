@@ -39,25 +39,26 @@ export const Footer: React.FC = () => {
                   />
                 </div>
               ) : (
-                <div className="w-10 h-10 rounded-xl bg-[#881337] flex items-center justify-center text-white">
+                <div className="w-10 h-10 rounded-lg bg-[#15803d] flex items-center justify-center text-white">
                   <Store className="w-5 h-5" />
                 </div>
               )}
               <div>
-                <span className="text-xl font-bold tracking-tight text-white block leading-none">
-                  {websiteSettings.storeName ? (
-                    websiteSettings.storeName.includes('JotPot') ? (
-                      <>
-                        JotPot<span className="text-rose-300">{websiteSettings.storeName.replace('JotPot', '') || 'Shop'}</span>
-                      </>
-                    ) : (
-                      websiteSettings.storeName
-                    )
-                  ) : (
-                    <>
-                      JotPot<span className="text-rose-300">Shop</span>
-                    </>
-                  )}
+                <span className="text-xl font-extrabold tracking-[-0.03em] text-white block leading-none">
+                  {(() => {
+                    const name = (websiteSettings.storeName || 'JotPotShop').trim();
+                    const match = name.match(/^(jotpot)(shop)(.*)$/i);
+                    if (match) {
+                      return (
+                        <>
+                          <span className="text-white">JotPot</span>
+                          <span className="text-[#ef4444]">Shop</span>
+                          {match[3]}
+                        </>
+                      );
+                    }
+                    return name;
+                  })()}
                 </span>
                 <span className="text-gray-400 text-[11px] block mt-1 font-normal">
                   {websiteSettings.domain || 'jotpotshop.com'}
@@ -248,13 +249,13 @@ export const Footer: React.FC = () => {
 
             <div className="flex flex-wrap gap-2">
               <span className="bg-white/5 text-gray-200 border border-white/15 px-2.5 py-1 rounded-md font-medium text-[11px]">
-                বিকাশ (bKash)
+                {t('বিকাশ (bKash)', 'bKash')}
               </span>
               <span className="bg-white/5 text-gray-200 border border-white/15 px-2.5 py-1 rounded-md font-medium text-[11px]">
-                নগদ (Nagad)
+                {t('নগদ (Nagad)', 'Nagad')}
               </span>
               <span className="bg-white/5 text-gray-200 border border-white/15 px-2.5 py-1 rounded-md font-medium text-[11px]">
-                ক্যাশ অন ডেলিভারি
+                {t('ক্যাশ অন ডেলিভারি', 'Cash on Delivery')}
               </span>
             </div>
           </div>

@@ -264,7 +264,7 @@ export const HelpCenterManager: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="bg-[#111827] rounded-3xl p-6 text-white shadow-sm border border-[#1f2937]">
+      <div className="bg-[#111827] rounded-xl p-6 text-white shadow-sm border border-[#1f2937]">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -404,7 +404,7 @@ export const HelpCenterManager: React.FC = () => {
 
       {/* TAB 1: FAQ MANAGEMENT */}
       {activeTab === 'faqs' && (
-        <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-4">
+        <div className="bg-white rounded-xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e6e3dd]">
             <div>
               <h3 className="text-base font-bold text-[#111827]">
@@ -597,7 +597,7 @@ export const HelpCenterManager: React.FC = () => {
 
       {/* TAB 2: GENERAL & CONTACT SETTINGS */}
       {activeTab === 'general' && (
-        <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-5 text-xs">
+        <div className="bg-white rounded-xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-5 text-xs">
           <div>
             <h3 className="text-base font-bold text-[#111827]">
               {t('সাধারণ তথ্য ও সরাসরি কন্টাক্ট চ্যানেল', 'General Info & Support Contacts')}
@@ -714,7 +714,7 @@ export const HelpCenterManager: React.FC = () => {
 
       {/* TAB 3: SUPPORT ARTICLES & GUIDES */}
       {activeTab === 'articles' && (
-        <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-4">
+        <div className="bg-white rounded-xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e6e3dd]">
             <div>
               <h3 className="text-base font-bold text-[#111827]">
@@ -803,7 +803,7 @@ export const HelpCenterManager: React.FC = () => {
 
       {/* TAB 4: CONTACT BUTTONS CONFIGURATION */}
       {activeTab === 'buttons' && (
-        <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-5 text-xs">
+        <div className="bg-white rounded-xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-5 text-xs">
           <div>
             <h3 className="text-base font-bold text-[#111827]">
               {t('সরাসরি কন্টাক্ট বাটন ভিজিবিলিটি ও অর্ডার', 'Floating & Direct Contact Buttons')}
@@ -1018,7 +1018,7 @@ export const HelpCenterManager: React.FC = () => {
 
       {/* TAB 5: LIVE CUSTOMER PREVIEW */}
       {activeTab === 'preview' && (
-        <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-4">
+        <div className="bg-white rounded-xl p-5 sm:p-6 border border-[#e6e3dd] shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#e6e3dd]">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#881337] bg-[#faf9f7] border border-[#e6e3dd] px-2 py-0.5 rounded-full">
@@ -1031,7 +1031,7 @@ export const HelpCenterManager: React.FC = () => {
           </div>
 
           {/* Render customer support modal preview */}
-          <div className="border border-[#e6e3dd] rounded-3xl overflow-hidden shadow-sm bg-white max-w-3xl mx-auto">
+          <div className="border border-[#e6e3dd] rounded-xl overflow-hidden shadow-sm bg-white max-w-3xl mx-auto">
             <div className="px-6 py-4 bg-[#111827] border-b border-[#1f2937] text-white flex items-center justify-between">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 rounded-xl bg-[#1f2937] flex items-center justify-center shrink-0">
@@ -1130,7 +1130,7 @@ export const HelpCenterManager: React.FC = () => {
       {/* MODAL: ADD / EDIT FAQ */}
       {isFaqModalOpen && editingFaq && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl p-6 border border-[#e6e3dd] space-y-4 text-xs">
+          <div className="bg-white rounded-xl w-full max-w-lg shadow-lg p-6 border border-[#e6e3dd] space-y-4 text-xs">
             <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
               <h3 className="font-bold text-base text-[#111827]">
                 {editingFaq.id.startsWith('faq-') && draftSettings.faqs.some(f => f.id === editingFaq.id)
@@ -1256,7 +1256,7 @@ export const HelpCenterManager: React.FC = () => {
       {/* MODAL: ADD / EDIT ARTICLE */}
       {isArticleModalOpen && editingArticle && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl p-6 border border-[#e6e3dd] space-y-4 text-xs">
+          <div className="bg-white rounded-xl w-full max-w-lg shadow-lg p-6 border border-[#e6e3dd] space-y-4 text-xs">
             <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
               <h3 className="font-bold text-base text-[#111827]">
                 {editingArticle.titleBn ? 'আর্টিকেল সম্পাদনা' : 'নতুন সাপোর্ট নির্দেশিকা'}

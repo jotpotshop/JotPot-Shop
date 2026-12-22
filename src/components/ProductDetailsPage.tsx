@@ -22,9 +22,16 @@ import { Product } from '../types';
 import { useShop } from '../context/ShopContext';
 import { fetchSingleProductFromFirestore } from '../lib/firebase';
 import { getAvailableStock, getStockStatusInfo } from '../utils/inventory';
+import {
+  computeDiscountInfo,
+  getLocalizedProductDescription,
+  getLocalizedProductName,
+  toLocalizedDigits,
+} from '../utils/localize';
 import { renderFormattedDescription } from '../utils/sanitizeHtml';
 import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 import { ProductCard } from './ProductCard';
+import { PriceDisplay } from './PriceDisplay';
 
 interface GalleryItem {
   id: string;
@@ -254,7 +261,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
   if (!product && fetchStatus === 'error') {
     return (
       <div className="my-12 max-w-lg mx-auto bg-white rounded-2xl border border-[#e6e3dd] p-8 text-center">
-        <div className="w-14 h-14 rounded-2xl bg-rose-50 text-[#881337] border border-rose-100 flex items-center justify-center mx-auto mb-4">
+        <div className="w-14 h-14 rounded-2xl bg-[#f0fdf4] text-[#15803d] border border-[#bbf7d0] flex items-center justify-center mx-auto mb-4">
           <AlertCircle className="w-7 h-7" />
         </div>
         <h1 className="text-xl font-semibold text-[#111827] mb-2">
@@ -319,7 +326,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
               e.preventDefault();
               navigateTo(buildCategoryUrl('all'));
             }}
-            className="inline-flex items-center justify-center px-5 py-2.5 min-h-[44px] bg-[#881337] hover:bg-[#6d0f2c] text-white text-xs font-semibold rounded-xl transition-colors"
+            className="inline-flex items-center justify-center px-5 py-2.5 min-h-[44px] bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold rounded-lg transition-colors"
           >
             {t('সব পণ্য দেখুন', 'Browse All Products')}
           </a>
@@ -352,10 +359,8 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
     ? language === 'bn' ? categoryObj.nameBn : categoryObj.name
     : language === 'bn' ? product.categoryBn || product.category : product.category;
 
-  const displayName = language === 'bn' ? product.nameBn || product.name : product.name || product.nameBn;
-  const descriptionText = language === 'bn'
-    ? (product.descriptionBn || product.description || '').trim()
-    : (product.description || product.descriptionBn || '').trim();
+  const displayName = getLocalizedProductName(product, language);
+  const descriptionText = getLocalizedProductDescription(product, language);
   const specsEntries = Object.entries(product.specifications || {}).filter(
     ([k, v]) => k.trim() !== '' && String(v ?? '').trim() !== ''
   );
@@ -370,14 +375,8 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
   const warrantyText = (language === 'bn' ? product.warrantyBn : product.warranty) || product.warrantyBn || product.warranty || '';
   const hasFulfillmentInfo = Boolean(deliveryText.trim() || returnText.trim() || warrantyText.trim());
 
-  const saveAmount = product.oldPrice && product.oldPrice > product.price
-    ? product.oldPrice - product.price
-    : 0;
-  const discountPct = product.oldPrice && product.oldPrice > product.price
-    ? Math.round(((product.oldPrice - product.price) / product.oldPrice) * 100)
-    : product.discountPercent && product.discountPercent > 0
-    ? product.discountPercent
-    : 0;
+  const discount = computeDiscountInfo(product.price, product.oldPrice, product.discountPercent);
+  const discountPct = discount.discountPercent;
 
   const relatedProducts = products
     .filter(p => p.isPublished !== false && p.id !== product.id && p.category === product.category)
@@ -470,7 +469,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
           <button
             type="button"
             onClick={handleBackNavigation}
-            className="inline-flex items-center gap-1 text-[#111827] hover:text-[#881337] font-medium mr-1.5 cursor-pointer"
+            className="inline-flex items-center gap-1 text-[#111827] hover:text-[#15803d] font-medium mr-1.5 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{t('পিছনে', 'Back')}</span>
@@ -482,7 +481,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
               e.preventDefault();
               navigateTo('/');
             }}
-            className="hover:text-[#881337] transition-colors"
+            className="hover:text-[#15803d] transition-colors"
           >
             {t('হোম', 'Home')}
           </a>
@@ -495,7 +494,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
                   e.preventDefault();
                   navigateTo(buildCategoryUrl(product.category));
                 }}
-                className="hover:text-[#881337] transition-colors truncate max-w-[160px]"
+                className="hover:text-[#15803d] transition-colors truncate max-w-[160px]"
               >
                 {categoryLabel}
               </a>
@@ -510,7 +509,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
                   e.preventDefault();
                   navigateTo(buildCategoryUrl(product.category, { sub: product.subcategory }));
                 }}
-                className="hover:text-[#881337] transition-colors hidden sm:inline truncate max-w-[160px]"
+                className="hover:text-[#15803d] transition-colors hidden sm:inline truncate max-w-[160px]"
               >
                 {language === 'bn' ? product.subcategoryBn || product.subcategory : product.subcategory}
               </a>
@@ -577,8 +576,8 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
                 {t('স্টক আউট', 'Out of Stock')}
               </span>
             ) : discountPct > 0 ? (
-              <span className="absolute top-3 left-3 bg-[#881337] text-white text-[11px] font-semibold px-2.5 py-1 rounded-md tabular-nums pointer-events-none">
-                -{discountPct}%
+              <span className="absolute top-3 left-3 bg-[#9f1239] text-white text-[11px] font-bold px-2.5 py-1 rounded tabular-nums pointer-events-none">
+                −{toLocalizedDigits(discountPct, language)}%
               </span>
             ) : null}
 
@@ -671,7 +670,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
             <div className="bg-[#faf9f7] rounded-xl p-4 space-y-2.5 border border-[#e6e3dd] text-xs text-gray-700">
               {deliveryText.trim() && (
                 <div className="flex items-start gap-2.5 text-[#111827] font-medium">
-                  <Truck className="w-4 h-4 text-[#881337] shrink-0 mt-0.5" />
+                  <Truck className="w-4 h-4 text-[#15803d] shrink-0 mt-0.5" />
                   <span className="leading-relaxed">{deliveryText}</span>
                 </div>
               )}
@@ -725,30 +724,22 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
               </p>
             )}
 
-            {/* Price */}
-            <div className="mt-4 flex flex-wrap items-baseline gap-3 tabular-nums">
-              <span className="text-2xl sm:text-3xl font-bold text-[#111827]">
-                {formatPrice(product.price)}
-              </span>
-              {product.oldPrice && product.oldPrice > product.price && (
-                <span className="text-base text-gray-400 line-through">
-                  {formatPrice(product.oldPrice)}
-                </span>
-              )}
-              {saveAmount > 0 && (
-                <span className="text-xs font-semibold text-[#881337]">
-                  {t(
-                    `সাশ্রয় ${formatPrice(saveAmount)}`,
-                    `Save ${formatPrice(saveAmount)}`
-                  )}
-                </span>
-              )}
-            </div>
+            {/* Highlighted Price */}
+            <PriceDisplay
+              price={product.price}
+              oldPrice={product.oldPrice}
+              discountPercent={product.discountPercent}
+              size="xl"
+              showDiscountPercent
+              showSavings
+              savingsAlwaysVisible
+              className="mt-4"
+            />
 
             {/* Real Stock Status */}
             <div className="mt-3">
               {isOutOfStock ? (
-                <span className="inline-flex items-center gap-1.5 text-[#881337] text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 text-[#15803d] text-xs font-semibold">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{t('বর্তমানে স্টক নেই', 'Currently out of stock')}</span>
                 </span>
@@ -771,7 +762,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
             <div className="pt-4 border-t border-gray-100">
               <div className="flex items-center justify-between text-xs font-semibold text-[#111827] mb-2.5">
                 <span>{t('রং নির্বাচন করুন:', 'Select Color:')}</span>
-                <span className="text-[#881337]">{currentColor}</span>
+                <span className="text-[#15803d]">{currentColor}</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {product.colors.map(col => {
@@ -810,7 +801,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
             <div>
               <div className="flex items-center justify-between text-xs font-semibold text-[#111827] mb-2.5">
                 <span>{t('সাইজ নির্বাচন করুন:', 'Select Size:')}</span>
-                <span className="text-[#881337]">{currentSize}</span>
+                <span className="text-[#15803d]">{currentSize}</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {product.sizes.map(sz => {
@@ -911,10 +902,10 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
                 type="button"
                 disabled={isOutOfStock}
                 onClick={handleBuyNow}
-                className={`w-full font-semibold text-sm py-3 min-h-[48px] rounded-xl flex items-center justify-center gap-2 transition-colors ${
+                className={`w-full font-semibold text-sm py-3 min-h-[46px] rounded-lg flex items-center justify-center gap-2 transition-colors ${
                   isOutOfStock
                     ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                    : 'bg-[#881337] hover:bg-[#6d0f2c] text-white cursor-pointer'
+                    : 'bg-[#15803d] hover:bg-[#166534] text-white cursor-pointer'
                 }`}
               >
                 <span>{isOutOfStock ? t('স্টক নেই', 'Unavailable') : t('এখনই কিনুন', 'Buy Now')}</span>
@@ -925,9 +916,9 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
               <button
                 type="button"
                 onClick={() => toggleWishlist(product.id)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 hover:text-[#881337] py-2 cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 hover:text-[#15803d] py-2 cursor-pointer transition-colors"
               >
-                <Heart className={`w-4 h-4 ${isWished ? 'fill-[#881337] text-[#881337]' : ''}`} />
+                <Heart className={`w-4 h-4 ${isWished ? 'fill-[#15803d] text-[#15803d]' : ''}`} />
                 <span>
                   {isWished
                     ? t('উইশলিস্ট থেকে বাদ দিন', 'Remove from Wishlist')
@@ -956,7 +947,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
               onClick={() => setActiveTab(tab.id)}
               className={`py-3.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 effectiveTab === tab.id
-                  ? 'border-[#881337] text-[#881337]'
+                  ? 'border-[#15803d] text-[#15803d]'
                   : 'border-transparent text-gray-500 hover:text-[#111827]'
               }`}
             >
@@ -1043,7 +1034,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
                   e.preventDefault();
                   navigateTo(buildCategoryUrl(product.category));
                 }}
-                className="text-xs font-semibold text-[#881337] hover:underline"
+                className="text-xs font-semibold text-[#15803d] hover:underline"
               >
                 {t('সব দেখুন', 'View All')}
               </a>
@@ -1058,12 +1049,12 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
       )}
 
       {/* Mobile Sticky Bottom Purchase Bar (positioned above MobileBottomNav) */}
-      <div className="md:hidden fixed bottom-[58px] left-0 right-0 z-30 bg-white border-t border-[#e6e3dd] px-3 py-2.5 flex items-center justify-between gap-3 shadow-lg">
+      <div className="md:hidden fixed bottom-[58px] left-0 right-0 z-30 bg-white border-t border-[#e6e3dd] px-3 py-2.5 flex items-center justify-between gap-3">
         <div className="min-w-0 shrink-0 tabular-nums">
-          <span className="text-[11px] text-gray-500 block leading-none">
+          <span className="text-[11px] text-[#6b7280] block leading-none">
             {isOutOfStock ? t('স্টক শেষ', 'Out of stock') : t('মূল্য', 'Price')}
           </span>
-          <span className="text-base font-bold text-[#111827]">
+          <span className="price-highlight text-base block mt-0.5">
             {formatPrice(product.price)}
           </span>
         </div>
@@ -1073,7 +1064,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
             type="button"
             disabled={isOutOfStock}
             onClick={handleAddToCart}
-            className={`flex-1 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border transition-colors ${
+            className={`flex-1 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold border transition-colors ${
               isOutOfStock
                 ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
                 : 'bg-[#faf9f7] border-[#e6e3dd] text-[#111827] cursor-pointer'
@@ -1085,10 +1076,10 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
             type="button"
             disabled={isOutOfStock}
             onClick={handleBuyNow}
-            className={`flex-1 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold transition-colors ${
+            className={`flex-1 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold transition-colors ${
               isOutOfStock
                 ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                : 'bg-[#881337] text-white cursor-pointer'
+                : 'bg-[#15803d] hover:bg-[#166534] text-white cursor-pointer'
             }`}
           >
             {isOutOfStock ? t('স্টক নেই', 'Out') : t('কিনুন', 'Buy Now')}

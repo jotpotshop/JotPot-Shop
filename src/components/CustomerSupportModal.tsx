@@ -122,7 +122,7 @@ export const CustomerSupportModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
+      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-lg overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-6 py-4 bg-[#111827] text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -155,7 +155,7 @@ export const CustomerSupportModal: React.FC = () => {
               href={`tel:${cleanPhone}`}
               className="bg-white p-3.5 rounded-xl border border-[#e6e3dd] hover:border-[#111827] flex items-center gap-3 transition-colors"
             >
-              <div className="w-9 h-9 rounded-lg bg-[#faf9f7] border border-[#e6e3dd] text-[#881337] flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-[#faf9f7] border border-[#e6e3dd] text-[#15803d] flex items-center justify-center shrink-0">
                 <PhoneCall className="w-4 h-4" />
               </div>
               <div className="min-w-0">
@@ -210,7 +210,7 @@ export const CustomerSupportModal: React.FC = () => {
           {/* Left: Dynamic FAQs */}
           <div className="md:col-span-7 space-y-4">
             <h4 className="text-xs font-bold text-[#111827] flex items-center gap-1.5">
-              <HelpCircle className="w-4 h-4 text-[#881337]" />
+              <HelpCircle className="w-4 h-4 text-[#15803d]" />
               <span>{t('সাধারণ প্রশ্নোত্তর (FAQ)', 'Frequently Asked Questions')}</span>
             </h4>
 
@@ -303,7 +303,7 @@ export const CustomerSupportModal: React.FC = () => {
 
             {!user.isLoggedIn ? (
               <div className="flex-1 p-6 flex flex-col items-center justify-center text-center space-y-3 bg-white">
-                <div className="w-11 h-11 rounded-xl bg-[#faf9f7] border border-[#e6e3dd] text-[#881337] flex items-center justify-center">
+                <div className="w-11 h-11 rounded-xl bg-[#faf9f7] border border-[#e6e3dd] text-[#15803d] flex items-center justify-center">
                   <Lock className="w-5 h-5" />
                 </div>
                 <div>
@@ -320,7 +320,7 @@ export const CustomerSupportModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveModal('login')}
-                  className="py-2.5 px-4 min-h-[38px] bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-xs rounded-xl transition-colors cursor-pointer flex items-center gap-1.5"
+                  className="py-2.5 px-4 min-h-[38px] bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-xs rounded-xl transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>{t('লগইন / রেজিস্টার করুন', 'Login / Register')}</span>
@@ -354,7 +354,7 @@ export const CustomerSupportModal: React.FC = () => {
                           <div
                             className={`max-w-[85%] p-2.5 rounded-xl leading-relaxed whitespace-pre-line ${
                               isUser
-                                ? 'bg-[#881337] text-white rounded-br-none'
+                                ? 'bg-[#15803d] text-white rounded-br-none'
                                 : m.isError
                                 ? 'bg-rose-50 border border-rose-200 text-rose-900 rounded-bl-none'
                                 : m.isHandoverNotice
@@ -402,7 +402,7 @@ export const CustomerSupportModal: React.FC = () => {
                   <button
                     type="submit"
                     disabled={!chatInput.trim() || isSending}
-                    className="bg-[#881337] hover:bg-[#6d0f2c] disabled:opacity-40 text-white px-3 py-2 min-h-[38px] rounded-lg transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                    className="bg-[#15803d] hover:bg-[#166534] disabled:opacity-40 text-white px-3 py-2 min-h-[38px] rounded-lg transition-colors cursor-pointer shrink-0 flex items-center justify-center"
                     title={t('মেসেজ পাঠান', 'Send')}
                   >
                     <Send className="w-3.5 h-3.5" />

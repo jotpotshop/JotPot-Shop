@@ -23,7 +23,7 @@ export const ProductComparisonModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
+      <div className="bg-white rounded-2xl w-full max-w-5xl shadow-lg overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7]">
           <div className="flex items-center gap-3">
@@ -44,7 +44,7 @@ export const ProductComparisonModal: React.FC = () => {
             {comparedProducts.length > 0 && (
               <button
                 onClick={clearComparison}
-                className="text-xs text-[#881337] hover:underline flex items-center gap-1 cursor-pointer font-semibold"
+                className="text-xs text-[#15803d] hover:underline flex items-center gap-1 cursor-pointer font-semibold"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{t('সব মুছুন', 'Clear All')}</span>
@@ -100,7 +100,7 @@ export const ProductComparisonModal: React.FC = () => {
                           <button
                             onClick={() => removeFromComparison(prod.id)}
                             aria-label={t('বাদ দিন', 'Remove')}
-                            className="absolute top-1.5 right-1.5 bg-white/95 hover:bg-white text-gray-600 hover:text-[#881337] p-1 rounded-full border border-[#e6e3dd] cursor-pointer"
+                            className="absolute top-1.5 right-1.5 bg-white/95 hover:bg-white text-gray-600 hover:text-[#15803d] p-1 rounded-full border border-[#e6e3dd] cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -195,7 +195,7 @@ export const ProductComparisonModal: React.FC = () => {
                       return (
                         <td key={prod.id} className="py-3.5 px-4 text-xs font-semibold tabular-nums">
                           {stockInfo.isOutOfStock ? (
-                            <span className="text-[#881337]">
+                            <span className="text-[#15803d]">
                               {t('স্টক নেই', 'Out of Stock')}
                             </span>
                           ) : stockInfo.isLowStock ? (
@@ -234,7 +234,7 @@ export const ProductComparisonModal: React.FC = () => {
                             className={`font-semibold text-xs px-4 py-2 min-h-[38px] rounded-xl inline-flex items-center gap-1.5 transition-colors ${
                               isOut
                                 ? 'bg-gray-100 text-gray-400 cursor-not-allowed border border-[#e6e3dd]'
-                                : 'bg-[#881337] hover:bg-[#6d0f2c] text-white cursor-pointer'
+                                : 'bg-[#15803d] hover:bg-[#166534] text-white cursor-pointer'
                             }`}
                           >
                             <ShoppingBag className="w-3.5 h-3.5" />

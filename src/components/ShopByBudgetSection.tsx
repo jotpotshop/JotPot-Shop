@@ -25,21 +25,21 @@ export const ShopByBudgetSection: React.FC = () => {
   }).slice(0, 4);
 
   return (
-    <section className="my-10 bg-white p-5 sm:p-7 rounded-2xl border border-[#e6e3dd]">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 pb-4 border-b border-gray-100">
+    <section className="my-10 bg-white p-4 sm:p-6 rounded-xl border border-[#e6e3dd]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 pb-3.5 border-b border-[#f0ede7]">
         <div>
           <h2 className="text-lg sm:text-xl font-semibold text-[#111827]">
             {t('বাজেট অনুযায়ী শপিং', 'Shop by Budget')}
           </h2>
-          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+          <p className="text-xs sm:text-sm text-[#6b7280] mt-0.5">
             {t('আপনার নির্ধারিত বাজেটের মধ্যে মানসম্মত পণ্য বেছে নিন', 'Find quality products within your comfortable price range')}
           </p>
         </div>
 
         {/* Price Slider */}
-        <div className="flex items-center space-x-3 bg-[#faf9f7] px-3.5 py-2 rounded-xl border border-[#e6e3dd] self-start sm:self-auto text-xs">
-          <span className="text-gray-600 font-medium">{t('সর্বোচ্চ সীমা:', 'Max:')}</span>
-          <span className="font-bold text-[#881337] tabular-nums">৳{currentMax}</span>
+        <div className="flex items-center space-x-3 bg-[#faf9f7] px-3.5 py-2 rounded-lg border border-[#e6e3dd] self-start sm:self-auto text-xs">
+          <span className="text-[#6b7280] font-medium">{t('সর্বোচ্চ সীমা:', 'Max:')}</span>
+          <span className="price-highlight">৳{currentMax}</span>
           <input
             type="range"
             min="500"
@@ -47,7 +47,7 @@ export const ShopByBudgetSection: React.FC = () => {
             step="100"
             value={currentMax}
             onChange={e => setSelectedMaxBudget(parseInt(e.target.value, 10))}
-            className="w-24 sm:w-32 accent-[#881337] cursor-pointer"
+            className="w-24 sm:w-32 accent-[#15803d] cursor-pointer"
           />
         </div>
       </div>
@@ -60,10 +60,10 @@ export const ShopByBudgetSection: React.FC = () => {
             <button
               key={idx}
               onClick={() => setSelectedMaxBudget(isSelected ? null : tier.max)}
-              className={`py-2.5 px-3 min-h-[42px] rounded-xl text-xs font-medium transition-colors text-center border cursor-pointer tabular-nums ${
+              className={`py-2.5 px-3 min-h-[40px] rounded-lg text-xs font-medium transition-colors text-center border cursor-pointer tabular-nums ${
                 isSelected
-                  ? 'bg-[#111827] text-white border-[#111827]'
-                  : 'bg-[#faf9f7] text-[#111827] border-[#e6e3dd] hover:border-gray-400'
+                  ? 'bg-[#15803d] text-white border-[#15803d]'
+                  : 'bg-[#faf9f7] text-[#111827] border-[#e6e3dd] hover:border-[#15803d]/50'
               }`}
             >
               {t(tier.labelBn, tier.labelEn)}

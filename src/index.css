@@ -7,9 +7,16 @@
   --color-paper: #faf9f7;
   --color-surface: #ffffff;
   --color-border-warm: #e6e3dd;
-  --color-accent: #881337;
-  --color-accent-hover: #9f1239;
+  --color-brand: #15803d;
+  --color-brand-hover: #166534;
+  --color-brand-soft: #f0fdf4;
+  --color-price: #9f1239;
+  --color-price-soft: #fff1f2;
+  --color-accent: #15803d;
+  --color-accent-hover: #166534;
   --color-trust: #15803d;
+  --color-warning: #b45309;
+  --color-danger: #b91c1c;
 }
 
 @layer base {
@@ -54,7 +61,17 @@
   letter-spacing: -0.005em;
 }
 
+.font-brand {
+  font-family: 'Nunito', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
+
 .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.price-highlight {
+  color: var(--color-price);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -105,7 +122,7 @@
 }
 
 .rich-description-preview blockquote {
-  border-left: 3px solid #881337;
+  border-left: 3px solid #15803d;
   padding-left: 0.875rem;
   color: #4b5563;
   margin: 0.85em 0;
@@ -145,3 +162,105 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ================================================================
+ * Print Isolation for Invoices & Shipping Labels
+ * Ensures ONLY the active printable portal renders with zero sidebar,
+ * header, modal backdrop, scroll clipping, or blank trailing pages.
+ * ================================================================ */
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body[data-jps-print="invoice"] #jps-app-shell,
+  body[data-jps-print="label"] #jps-app-shell,
+  .jps-no-print {
+    display: none !important;
+  }
+
+  body[data-jps-print="invoice"] #jps-invoice-portal,
+  body[data-jps-print="label"] #jps-label-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  body[data-jps-print="invoice"] #jps-invoice-dialog,
+  body[data-jps-print="label"] #jps-label-dialog {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body[data-jps-print="invoice"] #jps-invoice-sheet,
+  body[data-jps-print="label"] #jps-label-sheet {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+
+  body[data-jps-print="invoice"][data-jps-paper="a4"] #jps-invoice-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  body[data-jps-print="invoice"][data-jps-paper="80mm"] #jps-invoice-sheet {
+    width: 74mm !important;
+    max-width: 74mm !important;
+    padding: 2mm 1mm !important;
+  }
+
+  body[data-jps-print="invoice"][data-jps-paper="58mm"] #jps-invoice-sheet {
+    width: 52mm !important;
+    max-width: 52mm !important;
+    padding: 1.5mm 1mm !important;
+  }
+
+  #jps-invoice-sheet thead {
+    display: table-header-group;
+  }
+
+  #jps-invoice-sheet tr,
+  .jps-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+

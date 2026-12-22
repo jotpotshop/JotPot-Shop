@@ -20,7 +20,7 @@ export const CategoryBar: React.FC = () => {
             e.preventDefault();
             navigateTo(buildCategoryUrl('all'));
           }}
-          className="text-xs text-[#881337] font-medium hover:underline cursor-pointer min-h-[36px] inline-flex items-center px-2"
+          className="text-xs text-[#15803d] font-semibold hover:underline cursor-pointer min-h-[36px] inline-flex items-center px-2"
         >
           {language === 'bn' ? 'সব পণ্য দেখুন' : 'View All'}
         </a>
@@ -43,8 +43,8 @@ export const CategoryBar: React.FC = () => {
               }}
               className={`flex flex-col items-center justify-start p-2.5 rounded-xl border transition-colors text-center group cursor-pointer ${
                 isSelected
-                  ? 'bg-[#111827] border-[#111827] text-white'
-                  : 'bg-white border-[#e6e3dd] hover:border-gray-400 text-[#111827]'
+                  ? 'bg-[#15803d] border-[#15803d] text-white'
+                  : 'bg-white border-[#e6e3dd] hover:border-[#15803d]/50 text-[#111827]'
               }`}
             >
               <div
@@ -69,7 +69,7 @@ export const CategoryBar: React.FC = () => {
               </div>
               <span
                 className={`text-xs font-medium leading-[1.4] line-clamp-2 w-full ${
-                  isSelected ? 'text-white' : 'text-[#111827] group-hover:text-[#881337]'
+                  isSelected ? 'text-white' : 'text-[#111827] group-hover:text-[#15803d]'
                 }`}
               >
                 {language === 'bn' ? cat.nameBn : cat.name}

@@ -42,7 +42,7 @@ export const ShopByNeedSection: React.FC = () => {
               e.preventDefault();
               navigateTo(buildCategoryUrl('all', { need: activeNeed }));
             }}
-            className="text-xs font-semibold text-[#881337] hover:underline inline-flex items-center space-x-1 self-start sm:self-auto shrink-0"
+            className="text-xs font-semibold text-[#15803d] hover:underline inline-flex items-center space-x-1 self-start sm:self-auto shrink-0"
           >
             <span>{t('সব দেখুন', 'View All')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -60,10 +60,10 @@ export const ShopByNeedSection: React.FC = () => {
               key={opt.id}
               type="button"
               onClick={() => setActiveNeed(opt.id)}
-              className={`flex items-center space-x-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-medium transition-colors shrink-0 cursor-pointer border ${
+              className={`flex items-center space-x-2 px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer border ${
                 isSelected
-                  ? 'bg-[#111827] text-white border-[#111827]'
-                  : 'bg-white text-gray-700 border-[#e6e3dd] hover:border-gray-400 hover:bg-[#faf9f7]'
+                  ? 'bg-[#15803d] text-white border-[#15803d]'
+                  : 'bg-white text-[#374151] border-[#e6e3dd] hover:border-[#15803d]/45 hover:bg-[#faf9f7]'
               }`}
             >
               <span>{language === 'bn' ? opt.titleBn : opt.titleEn}</span>
@@ -79,9 +79,13 @@ export const ShopByNeedSection: React.FC = () => {
 
       {/* Products list for this need */}
       {matchingProducts.length === 0 ? (
-        <div className="mt-4 bg-white border border-[#e6e3dd] rounded-2xl p-8 text-center text-gray-500">
-          <p className="text-sm font-medium text-[#111827]">এই উপলক্ষে কোনো পণ্য এখনো যুক্ত করা হয়নি।</p>
-          <p className="text-xs text-gray-500 mt-1">অনুগ্রহ করে পাশের অন্য কোনো উপলক্ষ নির্বাচন করুন।</p>
+        <div className="mt-4 bg-white border border-[#e6e3dd] rounded-xl p-8 text-center text-[#6b7280]">
+          <p className="text-sm font-medium text-[#111827]">
+            {t('এই উপলক্ষে কোনো পণ্য এখনো যুক্ত করা হয়নি।', 'No products are tagged for this occasion yet.')}
+          </p>
+          <p className="text-xs text-[#6b7280] mt-1">
+            {t('অনুগ্রহ করে পাশের অন্য কোনো উপলক্ষ নির্বাচন করুন।', 'Please choose another occasion tab above.')}
+          </p>
         </div>
       ) : (
         <div className="mt-4 grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">

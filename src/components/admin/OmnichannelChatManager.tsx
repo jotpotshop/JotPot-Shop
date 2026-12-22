@@ -118,7 +118,7 @@ export const OmnichannelChatManager: React.FC = () => {
   return (
     <div className="space-y-4">
       {/* Top Banner: Omnichannel Hub & AI Sales Toggle */}
-      <div className="bg-[#111827] rounded-3xl p-5 text-white shadow-sm border border-[#1f2937]">
+      <div className="bg-[#111827] rounded-xl p-5 text-white shadow-sm border border-[#1f2937]">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -203,7 +203,7 @@ export const OmnichannelChatManager: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Column: Conversation Directory & Channel Filters */}
         <div
-          className={`lg:col-span-4 bg-white rounded-3xl border border-[#e6e3dd] shadow-xs p-3 space-y-3 flex flex-col h-[70dvh] lg:h-[650px] ${
+          className={`lg:col-span-4 bg-white rounded-xl border border-[#e6e3dd] shadow-xs p-3 space-y-3 flex flex-col h-[70dvh] lg:h-[650px] ${
             mobileView === 'thread' ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -335,7 +335,7 @@ export const OmnichannelChatManager: React.FC = () => {
 
         {/* Right Column: Chat History & Reply Workspace */}
         <div
-          className={`lg:col-span-8 bg-white rounded-3xl border border-[#e6e3dd] shadow-xs flex flex-col h-[70dvh] lg:h-[650px] overflow-hidden ${
+          className={`lg:col-span-8 bg-white rounded-xl border border-[#e6e3dd] shadow-xs flex flex-col h-[70dvh] lg:h-[650px] overflow-hidden ${
             mobileView === 'list' ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -645,7 +645,7 @@ export const OmnichannelChatManager: React.FC = () => {
             </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-gray-400 space-y-2">
-              <div className="w-14 h-14 rounded-3xl bg-[#faf9f7] border border-[#e6e3dd] flex items-center justify-center mx-auto text-gray-400">
+              <div className="w-14 h-14 rounded-xl bg-[#faf9f7] border border-[#e6e3dd] flex items-center justify-center mx-auto text-gray-400">
                 <MessageSquare className="w-8 h-8" />
               </div>
               <h4 className="font-bold text-[#111827] text-sm">কোনো বার্তা নির্বাচন করা হয়নি</h4>

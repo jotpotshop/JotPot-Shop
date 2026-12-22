@@ -1,150 +1,254 @@
-import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { ChevronLeft, ChevronRight, ArrowRight, ShieldCheck } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { buildCategoryUrl, navigateTo } from '../utils/navigation';
+import { HeroBannerFrame } from './HeroBannerFrame';
+
+const SWIPE_THRESHOLD_PX = 40;
+const AUTOPLAY_INTERVAL_MS = 6500;
 
 export const HeroSlider: React.FC = () => {
-  const { t, setActiveModal, heroBanners } = useShop();
+  const { t, heroBanners } = useShop();
   const [currentSlide, setCurrentSlide] = useState(0);
-  const [imgFailed, setImgFailed] = useState<Record<number, boolean>>({});
+  const [isPaused, setIsPaused] = useState(false);
+  const [imgFailedMap, setImgFailedMap] = useState<Record<string, boolean>>({});
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
 
-  const activeSlides = (heroBanners && heroBanners.length > 0)
-    ? heroBanners.filter(b => b.active !== false)
-    : [];
+  const activeSlides =
+    heroBanners && heroBanners.length > 0
+      ? heroBanners.filter(b => b.active !== false)
+      : [];
 
-  const slides = activeSlides.length > 0 ? activeSlides : [
-    {
-      id: 1,
-      badgeBn: 'সিজনাল কালেকশন',
-      badgeEn: 'SEASONAL COLLECTION',
-      titleBn: 'যা দরকার, এক জায়গায় — মানসম্মত ও বিশ্বস্ত পণ্য',
-      titleEn: 'Curated Everyday Quality, Delivered Across Bangladesh',
-      subtitleBn: 'ছেলেদের প্রিমিয়াম শার্ট, ঐতিহ্যবাহী জামদানি শাড়ি ও নিত্যপ্রয়োজনীয় গ্যাজেটে বিশেষ মূল্যছাড়।',
-      subtitleEn: 'Thoughtfully selected fashion, traditional sarees, and lifestyle essentials.',
-      ctaBn: 'কালেকশন দেখুন',
-      ctaEn: 'Explore Collection',
-      category: 'deals-offers',
-      bgGradient: '',
-      image: '',
-    },
-  ];
+  const slides =
+    activeSlides.length > 0
+      ? activeSlides
+      : [
+          {
+            id: 'default-fallback',
+            badgeBn: 'সিজনাল কালেকশন',
+            badgeEn: 'SEASONAL COLLECTION',
+            titleBn: 'যা দরকার, এক জায়গায় — মানসম্মত ও বিশ্বস্ত পণ্য',
+            titleEn: 'Curated Everyday Quality, Delivered Across Bangladesh',
+            subtitleBn:
+              'ছেলেদের প্রিমিয়াম শার্ট, ঐতিহ্যবাহী জামদানি শাড়ি ও নিত্যপ্রয়োজনীয় গ্যাজেটে বিশেষ মূল্যছাড়।',
+            subtitleEn:
+              'Thoughtfully selected fashion, traditional sarees, and lifestyle essentials.',
+            ctaBn: 'কালেকশন দেখুন',
+            ctaEn: 'Explore Collection',
+            category: 'deals-offers',
+            bgGradient: '',
+            image: '',
+          },
+        ];
+
+  // Keep slide index safely in range if active slides change dynamically
+  useEffect(() => {
+    if (currentSlide >= slides.length) {
+      setCurrentSlide(0);
+    }
+  }, [slides.length, currentSlide]);
+
+  const goToNext = useCallback(() => {
+    setCurrentSlide(prev => (prev + 1) % slides.length);
+  }, [slides.length]);
+
+  const goToPrev = useCallback(() => {
+    setCurrentSlide(prev => (prev === 0 ? slides.length - 1 : prev - 1));
+  }, [slides.length]);
 
   useEffect(() => {
-    if (slides.length <= 1) return;
-    const timer = setInterval(() => {
-      setCurrentSlide(prev => (prev + 1) % slides.length);
-    }, 6500);
+    if (slides.length <= 1 || isPaused) return;
+    const timer = setInterval(goToNext, AUTOPLAY_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [slides.length]);
+  }, [slides.length, isPaused, goToNext]);
 
   const slide = slides[currentSlide] || slides[0];
   if (!slide) return null;
 
-  const stripEmoji = (str?: string) => (str || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '').trim();
+  const slideKey = String(slide.id ?? currentSlide);
+  const hasImage = Boolean(slide.image?.trim()) && !imgFailedMap[slideKey];
 
-  return (
-    <section className="relative overflow-hidden bg-[#0f172a] text-white rounded-2xl border border-[#e6e3dd]/20 my-4 sm:my-6">
-      <div className="relative min-h-[360px] sm:min-h-[430px] flex items-center">
-        {/* Editorial Background Photography with Clean Directional Scrim */}
-        <div className="absolute inset-0 z-0">
-          {!imgFailed[currentSlide] && slide.image ? (
-            <img
-              src={slide.image}
-              alt={t(slide.titleBn, slide.titleEn)}
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(prev => ({ ...prev, [currentSlide]: true }))}
-              className="w-full h-full object-cover object-center opacity-70"
-            />
-          ) : (
-            <div className="w-full h-full bg-[#111827]" />
-          )}
-          <div className="absolute inset-0 bg-[#0f172a]/70" />
-        </div>
+  const stripEmoji = (str?: string) =>
+    (str || '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
+      .trim();
 
-        {/* Content Container */}
-        <div className="relative z-10 max-w-7xl mx-auto px-5 sm:px-12 py-10 sm:py-14 w-full">
-          <div className="max-w-2xl space-y-4">
-            <div className="inline-flex items-center space-x-2 text-xs font-medium text-amber-200 tracking-wide uppercase">
-              <span className="w-5 h-px bg-amber-300/70" />
-              <span>{stripEmoji(t(slide.badgeBn, slide.badgeEn))}</span>
-            </div>
+  const navigateSlide = () => {
+    const targetCat = slide.category || 'deals-offers';
+    navigateTo(buildCategoryUrl(targetCat, { need: slide.need || null }));
+  };
 
-            <h1 className="font-editorial text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight leading-[1.28] text-white">
-              {t(slide.titleBn, slide.titleEn)}
-            </h1>
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (slides.length <= 1) return;
+    setIsPaused(true);
+    touchStartX.current = e.touches[0].clientX;
+    touchStartY.current = e.touches[0].clientY;
+  };
 
-            <p className="text-sm sm:text-base text-gray-200 max-w-xl font-normal leading-[1.7]">
-              {t(slide.subtitleBn, slide.subtitleEn)}
-            </p>
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (slides.length <= 1) {
+      setIsPaused(false);
+      return;
+    }
+    const startX = touchStartX.current;
+    const startY = touchStartY.current;
+    touchStartX.current = null;
+    touchStartY.current = null;
+    setIsPaused(false);
 
-            {/* Primary & Secondary CTAs */}
-            <div className="pt-2 flex flex-wrap items-center gap-3">
-              <button
-                onClick={() => {
-                  const targetCat = slide.category || 'deals-offers';
-                  navigateTo(buildCategoryUrl(targetCat, { need: slide.need || null }));
-                }}
-                className="bg-[#881337] hover:bg-[#9f1239] text-white font-semibold text-xs sm:text-sm px-6 py-3 min-h-[44px] rounded-xl flex items-center space-x-2 transition-colors cursor-pointer"
-              >
-                <span>{t(slide.ctaBn, slide.ctaEn)}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+    if (startX === null || startY === null) return;
+    const deltaX = e.changedTouches[0].clientX - startX;
+    const deltaY = e.changedTouches[0].clientY - startY;
 
-              <button
-                onClick={() => setActiveModal('helpMeChoose')}
-                className="bg-white/10 hover:bg-white/20 text-white font-medium text-xs sm:text-sm px-5 py-3 min-h-[44px] rounded-xl border border-white/25 flex items-center space-x-2 transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4 text-amber-300" />
-                <span>{t('পছন্দ করতে সহায়তা নিন', 'Product Finder')}</span>
-              </button>
-            </div>
+    // Only trigger slide change for intentional horizontal swipes
+    if (Math.abs(deltaX) >= SWIPE_THRESHOLD_PX && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
+      if (deltaX < 0) goToNext();
+      else goToPrev();
+    }
+  };
 
-            {/* Restrained Trust Line */}
-            <div className="pt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-300">
-              <span className="flex items-center space-x-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>{t('সারা দেশে ক্যাশ অন ডেলিভারি', 'Cash on Delivery Nationwide')}</span>
-              </span>
-              <span className="text-gray-500">•</span>
-              <span>{t('৭ দিনের সহজ রিটার্ন', '7-Day Easy Return')}</span>
-              <span className="text-gray-500">•</span>
-              <span>{t('মান যাচাইকৃত পণ্য', 'Quality Checked')}</span>
-            </div>
+  const badgeText = stripEmoji(t(slide.badgeBn, slide.badgeEn));
+  const titleText = t(slide.titleBn, slide.titleEn);
+  const subtitleText = t(slide.subtitleBn, slide.subtitleEn);
+  const ctaText = t(slide.ctaBn, slide.ctaEn);
+
+  const fallbackPanel = (
+    <div className="w-full h-full bg-[#0f172a] text-white flex items-center px-4 sm:px-10 lg:px-14 py-2 sm:py-4">
+      <div className="max-w-2xl space-y-1 sm:space-y-2.5 lg:space-y-3 min-w-0">
+        {badgeText && (
+          <div className="inline-flex items-center gap-1.5 text-[9px] sm:text-[11px] font-medium text-amber-200 tracking-wide uppercase">
+            <span className="w-3 sm:w-5 h-px bg-amber-300/70" />
+            <span className="truncate">{badgeText}</span>
           </div>
+        )}
+        <h1 className="font-editorial text-xs sm:text-2xl lg:text-4xl font-semibold tracking-tight leading-[1.2] text-white line-clamp-2">
+          {titleText}
+        </h1>
+        {subtitleText && (
+          <p className="hidden md:block text-xs lg:text-sm text-gray-200 max-w-xl leading-relaxed line-clamp-2">
+            {subtitleText}
+          </p>
+        )}
+        <div className="pt-0.5 sm:pt-1 flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            onClick={navigateSlide}
+            className="bg-[#16834A] hover:bg-[#146e3e] text-white font-semibold text-[10px] sm:text-xs lg:text-sm px-3 sm:px-5 py-1.5 sm:py-2 min-h-[26px] sm:min-h-[38px] rounded-lg inline-flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer"
+          >
+            <span>{ctaText || t('দেখুন', 'Explore')}</span>
+            <ArrowRight className="w-3 h-3 sm:w-4 sm:h-4" />
+          </button>
+          <span className="hidden lg:inline-flex items-center gap-1.5 text-xs text-gray-300">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{t('সারা দেশে ক্যাশ অন ডেলিভারি', 'Cash on Delivery Nationwide')}</span>
+          </span>
         </div>
       </div>
+    </div>
+  );
 
-      {/* Slide Controls (Only rendered when multiple slides exist) */}
-      {slides.length > 1 && (
-        <>
-          <button
-            onClick={() => setCurrentSlide(prev => (prev === 0 ? slides.length - 1 : prev - 1))}
-            aria-label="Previous slide"
-            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 text-white items-center justify-center transition-colors cursor-pointer"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <button
-            onClick={() => setCurrentSlide(prev => (prev + 1) % slides.length)}
-            aria-label="Next slide"
-            className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 text-white items-center justify-center transition-colors cursor-pointer"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
+  return (
+    <section
+      className="relative w-full my-3 sm:my-5 rounded-xl border border-[#e6e3dd] bg-white overflow-hidden"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      aria-roledescription="carousel"
+      aria-label={t('হিরো ব্যানার স্লাইডার', 'Hero Banner Slider')}
+    >
+      {/* Uniform 3:1 Full-Image Frame (Zero Crop on ALL devices: 320px–1441px+) */}
+      <HeroBannerFrame
+        src={hasImage ? slide.image : ''}
+        alt={titleText || t('হিরো ব্যানার', 'Hero Banner')}
+        tone="dark"
+        priority={currentSlide === 0}
+        onClick={hasImage ? navigateSlide : undefined}
+        ariaLabel={titleText || ctaText || t('কালেকশন দেখুন', 'Explore Collection')}
+        onImageError={() =>
+          setImgFailedMap(prev => ({
+            ...prev,
+            [slideKey]: true,
+          }))
+        }
+        fallback={fallbackPanel}
+      >
+        {/* Slide Navigation Controls — strictly inside the fixed 3:1 frame */}
+        {slides.length > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                goToPrev();
+              }}
+              aria-label={t('আগের ব্যানার', 'Previous slide')}
+              className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-10 w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-[#111827]/55 hover:bg-[#111827]/85 text-white border border-white/20 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
 
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center space-x-2 z-10">
-            {slides.map((_, i) => (
-              <button
-                key={i}
-                onClick={() => setCurrentSlide(i)}
-                aria-label={`Slide ${i + 1}`}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  currentSlide === i ? 'w-6 bg-white' : 'w-2 bg-white/40'
-                }`}
-              />
-            ))}
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                goToNext();
+              }}
+              aria-label={t('পরবর্তী ব্যানার', 'Next slide')}
+              className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-10 w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-[#111827]/55 hover:bg-[#111827]/85 text-white border border-white/20 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+
+            {/* Bottom Indicator Dots */}
+            <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 rounded-full bg-[#111827]/40">
+              {slides.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={e => {
+                    e.stopPropagation();
+                    setCurrentSlide(i);
+                  }}
+                  aria-label={t(`ব্যানার ${i + 1}`, `Go to slide ${i + 1}`)}
+                  aria-current={currentSlide === i ? 'true' : undefined}
+                  className={`h-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                    currentSlide === i ? 'w-5 sm:w-6 bg-white' : 'w-1.5 sm:w-2 bg-white/55 hover:bg-white/80'
+                  }`}
+                />
+              ))}
+            </div>
+          </>
+        )}
+      </HeroBannerFrame>
+
+      {/* Clean Unobtrusive Caption Bar below image (keeps 100% of banner artwork uncovered & constant height) */}
+      {hasImage && (titleText || ctaText) && (
+        <div className="bg-white border-t border-[#e6e3dd] px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs sm:text-sm font-semibold text-[#111827] truncate">
+              {badgeText ? (
+                <span className="text-[#15803d] font-bold mr-2">{badgeText}</span>
+              ) : null}
+              <span>{titleText}</span>
+            </p>
+            {subtitleText && (
+              <p className="hidden sm:block text-[11px] sm:text-xs text-[#6b7280] truncate mt-0.5">
+                {subtitleText}
+              </p>
+            )}
           </div>
-        </>
+
+          <button
+            type="button"
+            onClick={navigateSlide}
+            className="bg-[#15803d] hover:bg-[#166534] text-white text-[11px] sm:text-xs font-semibold px-3 sm:px-4 py-1.5 sm:py-2 min-h-[34px] sm:min-h-[36px] rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <span>{ctaText || t('দেখুন', 'Shop Now')}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
     </section>
   );

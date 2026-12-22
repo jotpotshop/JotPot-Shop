@@ -26,6 +26,7 @@ import {
 
 // Modals
 import { SmartSearchModal } from './components/SmartSearchModal';
+import { ImageSearchModal } from './components/ImageSearchModal';
 import { QuickViewModal } from './components/QuickViewModal';
 import { HelpMeChooseModal } from './components/HelpMeChooseModal';
 import { ProductComparisonModal } from './components/ProductComparisonModal';
@@ -248,10 +249,14 @@ const MainContent: React.FC = () => {
 
   // Handle /bondhame as the ONLY valid admin entry route
   if (route.type === 'bondhame' || (isAdminView && adminUser)) {
-    if (adminUser) {
-      return <AdminPanel />;
-    }
-    return <BondhameLoginPortal />;
+    return (
+      <>
+        <div id="jps-app-shell">
+          {adminUser ? <AdminPanel /> : <BondhameLoginPortal />}
+        </div>
+        <InvoiceModal />
+      </>
+    );
   }
 
   // Homepage sections collections (only published products)
@@ -262,7 +267,8 @@ const MainContent: React.FC = () => {
   const recentlyViewedProducts = publishedProducts.filter(p => recentlyViewed.includes(p.id)).slice(0, 4);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#faf9f7] text-[#111827] font-sans max-w-full overflow-x-hidden">
+    <>
+      <div id="jps-app-shell" className="min-h-screen flex flex-col bg-[#faf9f7] text-[#111827] font-sans max-w-full overflow-x-hidden">
       <Header />
 
       <main className="flex-1 max-w-7xl mx-auto px-3 sm:px-6 w-full">
@@ -356,7 +362,7 @@ const MainContent: React.FC = () => {
                       e.preventDefault();
                       navigateTo(buildCategoryUrl('all'));
                     }}
-                    className="text-xs font-semibold text-[#881337] hover:underline flex items-center space-x-1 cursor-pointer shrink-0"
+                    className="text-xs font-semibold text-[#15803d] hover:underline flex items-center space-x-1 cursor-pointer shrink-0"
                   >
                     <span>{t('সব দেখুন', 'View All')}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -396,7 +402,7 @@ const MainContent: React.FC = () => {
                       e.preventDefault();
                       navigateTo(buildCategoryUrl('all'));
                     }}
-                    className="text-xs font-semibold text-[#881337] hover:underline flex items-center space-x-1 cursor-pointer shrink-0"
+                    className="text-xs font-semibold text-[#15803d] hover:underline flex items-center space-x-1 cursor-pointer shrink-0"
                   >
                     <span>{t('সব দেখুন', 'View All')}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -468,6 +474,7 @@ const MainContent: React.FC = () => {
 
       {/* Modals & Overlays */}
       <SmartSearchModal />
+      <ImageSearchModal />
       <QuickViewModal />
       <HelpMeChooseModal />
       <ProductComparisonModal />
@@ -477,7 +484,6 @@ const MainContent: React.FC = () => {
       <OrderTrackingModal />
       <CustomerDashboardModal />
       <CustomerSupportModal />
-      <InvoiceModal />
 
       {/* Floating Contact Widget (Live Chat, Messenger, WhatsApp, Call) */}
       <FloatingContactWidget />
@@ -501,7 +507,9 @@ const MainContent: React.FC = () => {
           </button>
         </div>
       )}
-    </div>
+      </div>
+      <InvoiceModal />
+    </>
   );
 };
 

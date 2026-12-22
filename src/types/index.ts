@@ -91,6 +91,15 @@ export interface CartItem {
   quantity: number;
   selectedColor?: string;
   selectedSize?: string;
+  /** Historical authoritative unit price snapshot saved on placed orders (never blindly trusted in live cart/checkout). */
+  unitPrice?: number;
+  /** Combo bundle metadata when this line item represents a Complete The Look / Bundle offer. */
+  isBundle?: boolean;
+  bundleId?: string;
+  bundleTitle?: string;
+  bundleTitleBn?: string;
+  bundleProductIds?: string[];
+  bundleRegularPrice?: number;
 }
 
 export interface BundleOffer {
@@ -139,6 +148,9 @@ export interface OrderTimelineStep {
   descriptionBn: string;
   actor?: string;
   actorRole?: string;
+  actorUid?: string;
+  isoTimestamp?: string;
+  note?: string;
 }
 
 export type CourierPartner =

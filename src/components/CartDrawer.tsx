@@ -13,12 +13,11 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useShop, FREE_DELIVERY_THRESHOLD } from '../context/ShopContext';
-import { getAvailableStock } from '../utils/inventory';
 import {
   getCartItemKey,
   getPreferredProductImage,
   inferDeliveryZone,
-  resolveLiveProduct,
+  resolveCartItemPricing,
 } from '../utils/cart';
 import { buildProductUrl, navigateTo } from '../utils/navigation';
 
@@ -62,6 +61,7 @@ export const CartDrawer: React.FC = () => {
     setActiveModal,
     cart,
     products,
+    bundles,
     clearBuyNow,
     removeFromCart,
     updateCartQuantity,
@@ -159,14 +159,9 @@ export const CartDrawer: React.FC = () => {
       : t('অন্যান্য জেলা', 'Outside Dhaka');
 
   const hasBlockingIssues = cart.some(item => {
-    const resolved = resolveLiveProduct(item, products);
-    if (!resolved.existsInCatalog || resolved.isUnpublished) return true;
-    const available = getAvailableStock(
-      resolved.product,
-      item.selectedColor,
-      item.selectedSize
-    );
-    return available <= 0 || available < item.quantity;
+    const pricing = resolveCartItemPricing(item, products, bundles);
+    if (!pricing.existsInCatalog || pricing.isUnpublished) return true;
+    return pricing.availableStock <= 0 || pricing.availableStock < item.quantity;
   });
 
   const renderCouponBlock = () => (
@@ -200,7 +195,7 @@ export const CartDrawer: React.FC = () => {
             <button
               type="button"
               onClick={removeCoupon}
-              className="text-xs text-[#881337] font-semibold hover:underline cursor-pointer shrink-0 min-h-[32px] px-1"
+              className="text-xs text-[#15803d] font-semibold hover:underline cursor-pointer shrink-0 min-h-[32px] px-1"
             >
               {t('বাতিল', 'Remove')}
             </button>
@@ -223,12 +218,12 @@ export const CartDrawer: React.FC = () => {
               if (couponError) setCouponError('');
             }}
             placeholder={t('কুপন কোড লিখুন', 'Enter promo code')}
-            className="flex-1 min-w-0 min-h-[42px] bg-white border border-[#e6e3dd] rounded-xl px-3 py-2 text-xs sm:text-sm uppercase focus:outline-none focus:border-[#111827]"
+            className="flex-1 min-w-0 min-h-[40px] bg-white border border-[#e6e3dd] rounded-lg px-3 py-2 text-xs sm:text-sm uppercase focus:outline-none focus:border-[#15803d]"
           />
           <button
             type="submit"
             disabled={isApplyingCoupon}
-            className="bg-[#111827] hover:bg-black text-white text-xs font-semibold px-4 py-2 min-h-[42px] rounded-xl cursor-pointer transition-colors shrink-0 whitespace-nowrap disabled:opacity-50"
+            className="bg-[#111827] hover:bg-[#1f2937] text-white text-xs font-semibold px-4 py-2 min-h-[40px] rounded-lg cursor-pointer transition-colors shrink-0 whitespace-nowrap disabled:opacity-50"
           >
             {isApplyingCoupon ? t('যাচাই হচ্ছে...', 'Checking...') : t('প্রয়োগ করুন', 'Apply')}
           </button>
@@ -236,7 +231,7 @@ export const CartDrawer: React.FC = () => {
       )}
 
       {couponError && (
-        <p className="text-xs text-[#881337] flex items-start gap-1.5 leading-snug">
+        <p className="text-xs text-[#b91c1c] flex items-start gap-1.5 leading-snug">
           <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           <span className="break-words">{couponError}</span>
         </p>
@@ -291,7 +286,7 @@ export const CartDrawer: React.FC = () => {
         <span className="font-bold text-sm sm:text-base">
           {t('সর্বমোট প্রদেয়', 'Grand Total')}
         </span>
-        <span className="text-[#881337] font-bold text-lg sm:text-xl text-right break-words">
+        <span className="price-highlight text-lg sm:text-xl text-right break-words">
           {formatPrice(cartTotal)}
         </span>
       </div>
@@ -304,10 +299,10 @@ export const CartDrawer: React.FC = () => {
         type="button"
         disabled={hasBlockingIssues}
         onClick={handleProceedCheckout}
-        className={`w-full font-semibold text-sm sm:text-base py-3 min-h-[48px] px-4 rounded-xl flex items-center justify-center gap-2 transition-colors ${
+        className={`w-full font-semibold text-sm sm:text-base py-3 min-h-[46px] px-4 rounded-lg flex items-center justify-center gap-2 transition-colors ${
           hasBlockingIssues
             ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-            : 'bg-[#881337] hover:bg-[#6d0f2c] text-white cursor-pointer'
+            : 'bg-[#15803d] hover:bg-[#166534] text-white cursor-pointer'
         }`}
       >
         <span className="text-center leading-tight">
@@ -349,20 +344,20 @@ export const CartDrawer: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label={t('আপনার শপিং ব্যাগ', 'Your Shopping Bag')}
-        className="bg-white w-full h-[100dvh] md:h-auto md:max-h-[92dvh] md:max-w-2xl lg:max-w-5xl md:rounded-2xl shadow-2xl flex flex-col border border-[#e6e3dd] overflow-hidden"
+        className="bg-white w-full h-[100dvh] md:h-auto md:max-h-[92dvh] md:max-w-2xl lg:max-w-5xl md:rounded-xl flex flex-col border border-[#e6e3dd] overflow-hidden"
       >
         {/* Top Header */}
         <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#e6e3dd] flex items-center justify-between gap-3 bg-[#faf9f7] shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-white border border-[#e6e3dd] flex items-center justify-center shrink-0">
-              <ShoppingBag className="w-4.5 h-4.5 text-[#881337]" />
+            <div className="w-9 h-9 rounded-lg bg-[#15803d] flex items-center justify-center shrink-0">
+              <ShoppingBag className="w-4.5 h-4.5 text-white" />
             </div>
             <div className="flex flex-col min-w-0">
               <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5">
                 <h2 className="font-editorial font-bold text-base sm:text-lg text-[#111827] leading-tight">
                   {t('আপনার শপিং ব্যাগ', 'Your Shopping Bag')}
                 </h2>
-                <span className="text-xs sm:text-sm font-semibold text-[#881337] tabular-nums">
+                <span className="text-xs sm:text-sm font-semibold text-[#15803d] tabular-nums">
                   ({cartItemCount} {t('টি পণ্য', cartItemCount === 1 ? 'item' : 'items')})
                 </span>
               </div>
@@ -404,7 +399,7 @@ export const CartDrawer: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveModal(null)}
-                className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-sm px-6 py-3 min-h-[46px] rounded-xl cursor-pointer transition-colors"
+                className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm px-6 py-3 min-h-[44px] rounded-lg cursor-pointer transition-colors"
               >
                 {t('কেনাকাটা শুরু করুন', 'Continue Shopping')}
               </button>
@@ -420,7 +415,7 @@ export const CartDrawer: React.FC = () => {
                 <div className="px-4 sm:px-6 py-3 bg-white">
                   <div className="flex items-start justify-between gap-2 text-xs font-medium mb-2 tabular-nums">
                     <span className="flex items-start text-[#111827] min-w-0">
-                      <Truck className="w-4 h-4 text-[#881337] mr-2 shrink-0 mt-0.5" />
+                      <Truck className="w-4 h-4 text-[#15803d] mr-2 shrink-0 mt-0.5" />
                       {freeDeliveryRemaining > 0 ? (
                         <span className="leading-snug break-words">
                           {t(
@@ -443,7 +438,7 @@ export const CartDrawer: React.FC = () => {
                   </div>
                   <div className="w-full bg-[#faf9f7] border border-[#e6e3dd] h-1.5 rounded-full overflow-hidden">
                     <div
-                      className="bg-[#881337] h-full rounded-full transition-all duration-300"
+                      className="bg-[#15803d] h-full rounded-full transition-all duration-300"
                       style={{ width: `${freeDeliveryPercent}%` }}
                     />
                   </div>
@@ -453,20 +448,18 @@ export const CartDrawer: React.FC = () => {
                 <div className="p-3.5 sm:p-6 space-y-3.5">
                   {cart.map(item => {
                     const { quantity, selectedColor, selectedSize } = item;
-                    const resolved = resolveLiveProduct(item, products);
-                    const live = resolved.product;
+                    const pricing = resolveCartItemPricing(item, products, bundles);
+                    const live = pricing.product;
+                    const isBundle = pricing.isBundle;
+                    const bundleId = isBundle ? item.bundleId : undefined;
                     const displayName =
                       language === 'bn'
-                        ? live.nameBn || live.name
-                        : live.name || live.nameBn;
-                    const unitPrice = Math.max(0, Number(live.price) || 0);
-                    const available = getAvailableStock(
-                      live,
-                      selectedColor,
-                      selectedSize
-                    );
+                        ? pricing.displayNameBn || pricing.displayName
+                        : pricing.displayName || pricing.displayNameBn;
+                    const unitPrice = pricing.unitPrice;
+                    const available = pricing.availableStock;
                     const isUnavailable =
-                      !resolved.existsInCatalog || resolved.isUnpublished;
+                      !pricing.existsInCatalog || pricing.isUnpublished;
                     const isOutOfStock = !isUnavailable && available <= 0;
                     const isOverStock =
                       !isUnavailable && available > 0 && quantity > available;
@@ -474,12 +467,19 @@ export const CartDrawer: React.FC = () => {
                     const itemKey = getCartItemKey(
                       live.id,
                       selectedColor,
-                      selectedSize
+                      selectedSize,
+                      bundleId
                     );
-                    const priceChanged =
-                      resolved.existsInCatalog &&
-                      Math.round(Number(item.product.price) || 0) !==
-                        Math.round(unitPrice);
+                    const priceChanged = pricing.isStalePrice;
+                    const bundleSavings =
+                      isBundle && pricing.regularPrice > unitPrice
+                        ? pricing.regularPrice - unitPrice
+                        : 0;
+                    const includedNames = isBundle
+                      ? pricing.bundleProducts
+                          .map(p => (language === 'bn' ? p.nameBn || p.name : p.name || p.nameBn))
+                          .join(' + ')
+                      : '';
 
                     return (
                       <article
@@ -501,16 +501,27 @@ export const CartDrawer: React.FC = () => {
                           />
 
                           <div className="flex-1 min-w-0">
+                            {isBundle && (
+                              <span className="inline-block text-[10px] font-semibold uppercase tracking-wide text-[#15803d] bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded mb-1">
+                                {t('কম্বো বান্ডেল', 'Combo Bundle')}
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleOpenProduct(live.id)}
-                              className="text-left text-sm sm:text-[15px] font-semibold text-[#111827] hover:text-[#881337] leading-snug break-words cursor-pointer transition-colors w-full"
+                              className="text-left text-sm sm:text-[15px] font-semibold text-[#111827] hover:text-[#15803d] leading-snug break-words cursor-pointer transition-colors w-full"
                             >
                               {displayName}
                             </button>
 
+                            {isBundle && includedNames && (
+                              <p className="text-[11px] text-gray-500 mt-1 leading-snug break-words">
+                                {t('অন্তর্ভুক্ত:', 'Includes:')} {includedNames}
+                              </p>
+                            )}
+
                             {/* Variant / Size / Color */}
-                            {(selectedColor || selectedSize) && (
+                            {!isBundle && (selectedColor || selectedSize) && (
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs text-gray-600">
                                 {selectedColor && (
                                   <span className="break-words">
@@ -532,11 +543,18 @@ export const CartDrawer: React.FC = () => {
                             )}
 
                             {/* Unit Price */}
-                            <p className="text-xs text-gray-500 mt-1 tabular-nums break-words">
-                              {t('একক মূল্য:', 'Unit price:')}{' '}
-                              <span className="font-semibold text-[#111827]">
+                            <p className="text-xs text-[#6b7280] mt-1 tabular-nums break-words">
+                              {isBundle
+                                ? t('বান্ডেল মূল্য:', 'Bundle price:')
+                                : t('একক মূল্য:', 'Unit price:')}{' '}
+                              <span className="price-highlight">
                                 {formatPrice(unitPrice)}
                               </span>
+                              {bundleSavings > 0 && (
+                                <span className="ml-1.5 text-[11px] text-gray-400 line-through">
+                                  {formatPrice(pricing.regularPrice)}
+                                </span>
+                              )}
                             </p>
 
                             {/* Price Updated Notice */}
@@ -551,7 +569,7 @@ export const CartDrawer: React.FC = () => {
 
                             {/* Live Catalog / Stock Notices */}
                             {isUnavailable ? (
-                              <p className="text-xs font-medium text-[#881337] flex items-start gap-1.5 mt-1.5 leading-snug">
+                              <p className="text-xs font-medium text-[#b91c1c] flex items-start gap-1.5 mt-1.5 leading-snug">
                                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                                 <span>
                                   {t(
@@ -561,7 +579,7 @@ export const CartDrawer: React.FC = () => {
                                 </span>
                               </p>
                             ) : isOutOfStock ? (
-                              <p className="text-xs font-medium text-[#881337] flex items-start gap-1.5 mt-1.5 leading-snug">
+                              <p className="text-xs font-medium text-[#b91c1c] flex items-start gap-1.5 mt-1.5 leading-snug">
                                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                                 <span>
                                   {t(
@@ -598,7 +616,8 @@ export const CartDrawer: React.FC = () => {
                                   live.id,
                                   quantity - 1,
                                   selectedColor,
-                                  selectedSize
+                                  selectedSize,
+                                  bundleId
                                 )
                               }
                               aria-label={t('পরিমাণ কমান', 'Decrease quantity')}
@@ -622,7 +641,8 @@ export const CartDrawer: React.FC = () => {
                                   live.id,
                                   quantity + 1,
                                   selectedColor,
-                                  selectedSize
+                                  selectedSize,
+                                  bundleId
                                 )
                               }
                               aria-label={t('পরিমাণ বাড়ান', 'Increase quantity')}
@@ -642,10 +662,10 @@ export const CartDrawer: React.FC = () => {
                           </div>
 
                           <div className="text-right min-w-0 flex-1">
-                            <span className="block text-[11px] text-gray-500">
+                            <span className="block text-[11px] text-[#6b7280]">
                               {t('মোট মূল্য', 'Item Total')}
                             </span>
-                            <span className="block font-bold text-base sm:text-[17px] text-[#111827] break-words leading-tight">
+                            <span className="block price-highlight text-base sm:text-[17px] break-words leading-tight">
                               {formatPrice(unitPrice * quantity)}
                             </span>
                           </div>
@@ -657,9 +677,9 @@ export const CartDrawer: React.FC = () => {
                             type="button"
                             onClick={() => {
                               toggleWishlist(live.id);
-                              removeFromCart(live.id, selectedColor, selectedSize);
+                              removeFromCart(live.id, selectedColor, selectedSize, bundleId);
                             }}
-                            className="text-gray-600 hover:text-[#881337] flex items-center gap-1.5 py-1.5 px-2 min-h-[36px] rounded-lg hover:bg-[#faf9f7] cursor-pointer transition-colors"
+                            className="text-gray-600 hover:text-[#15803d] flex items-center gap-1.5 py-1.5 px-2 min-h-[36px] rounded-lg hover:bg-[#faf9f7] cursor-pointer transition-colors"
                           >
                             <Heart className="w-3.5 h-3.5 shrink-0" />
                             <span>{t('পরে কিনব', 'Save for Later')}</span>
@@ -668,9 +688,9 @@ export const CartDrawer: React.FC = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              removeFromCart(live.id, selectedColor, selectedSize)
+                              removeFromCart(live.id, selectedColor, selectedSize, bundleId)
                             }
-                            className="text-[#881337] hover:bg-rose-50 flex items-center gap-1.5 py-1.5 px-2.5 min-h-[36px] rounded-lg font-medium cursor-pointer transition-colors"
+                            className="text-[#b91c1c] hover:bg-rose-50 flex items-center gap-1.5 py-1.5 px-2.5 min-h-[36px] rounded-lg font-medium cursor-pointer transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5 shrink-0" />
                             <span>{t('বাদ দিন', 'Remove')}</span>
@@ -723,10 +743,15 @@ export const CartDrawer: React.FC = () => {
             <div className="lg:hidden shrink-0 border-t border-[#e6e3dd] bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(17,24,39,0.06)]">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 tabular-nums">
-                  <span className="block text-[11px] text-gray-500 leading-tight">
-                    {t('সর্বমোট প্রদেয়', 'Grand Total')}
+                  <span className="block text-[11px] text-gray-500 leading-tight truncate">
+                    {deliveryFee > 0
+                      ? t(
+                          `পণ্য ${formatPrice(cartSubtotal)} + ডেলিভারি ${formatPrice(deliveryFee)}`,
+                          `Items ${formatPrice(cartSubtotal)} + Delivery ${formatPrice(deliveryFee)}`
+                        )
+                      : t('সর্বমোট (ফ্রি ডেলিভারি)', 'Total (Free Delivery)')}
                   </span>
-                  <span className="block font-bold text-lg text-[#881337] leading-tight break-words">
+                  <span className="block price-highlight text-lg leading-tight break-words">
                     {formatPrice(cartTotal)}
                   </span>
                 </div>
@@ -735,10 +760,10 @@ export const CartDrawer: React.FC = () => {
                   type="button"
                   disabled={hasBlockingIssues}
                   onClick={handleProceedCheckout}
-                  className={`shrink-0 font-semibold text-xs sm:text-sm py-3 px-4 sm:px-6 min-h-[46px] rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  className={`shrink-0 font-semibold text-xs sm:text-sm py-3 px-4 sm:px-6 min-h-[44px] rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                     hasBlockingIssues
                       ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                      : 'bg-[#881337] hover:bg-[#6d0f2c] text-white cursor-pointer'
+                      : 'bg-[#15803d] hover:bg-[#166534] text-white cursor-pointer'
                   }`}
                 >
                   <span>

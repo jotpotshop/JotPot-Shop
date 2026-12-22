@@ -197,7 +197,7 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[94vh]">
+      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-lg overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[94vh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#1f2937] flex items-center justify-between bg-[#111827] text-white">
           <div className="flex items-center space-x-3">

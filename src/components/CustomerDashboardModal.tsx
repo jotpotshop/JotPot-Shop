@@ -46,6 +46,7 @@ export const CustomerDashboardModal: React.FC = () => {
     notifications,
     markNotificationRead,
     addToCart,
+    addBundleToCart,
     setSelectedOrderForInvoice,
     setTrackingOrderId,
     t,
@@ -307,7 +308,7 @@ export const CustomerDashboardModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
+      <div className="bg-white rounded-xl w-full max-w-4xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Top Header */}
         <div className="px-6 py-4 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7]">
           <div className="flex items-center gap-3 min-w-0">
@@ -320,14 +321,14 @@ export const CustomerDashboardModal: React.FC = () => {
                   {user.isLoggedIn ? user.name : t('কাস্টমার অ্যাকাউন্ট', 'Customer Account')}
                 </h3>
                 {user.isLoggedIn && (
-                  <span className="text-[11px] text-[#881337] font-semibold whitespace-nowrap">
+                  <span className="text-[11px] text-[#15803d] font-semibold whitespace-nowrap">
                     · {myMemberTier}
                   </span>
                 )}
               </div>
               <p className="text-xs text-gray-500 truncate tabular-nums">
                 {user.isLoggedIn
-                  ? `${user.phone || user.email} · ${myOrders.length}টি অর্ডার`
+                  ? `${user.phone || user.email} · ${t(`${myOrders.length}টি অর্ডার`, `${myOrders.length} orders`)}`
                   : t('মোবাইল নম্বর বা ইমেইল দিয়ে প্রবেশ করুন', 'Sign in with mobile number or email')}
               </p>
             </div>
@@ -337,7 +338,7 @@ export const CustomerDashboardModal: React.FC = () => {
             {user.isLoggedIn && (
               <button
                 onClick={logoutUser}
-                className="text-xs text-gray-600 hover:text-[#881337] flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border border-[#e6e3dd] bg-white hover:border-[#881337] cursor-pointer transition-colors"
+                className="text-xs text-gray-600 hover:text-[#15803d] flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border border-[#e6e3dd] bg-white hover:border-[#15803d] cursor-pointer transition-colors"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{t('লগআউট', 'Logout')}</span>
@@ -410,7 +411,7 @@ export const CustomerDashboardModal: React.FC = () => {
               </div>
 
               {authError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-[#881337]">
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-[#b91c1c]">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{authError}</span>
                 </div>
@@ -452,7 +453,7 @@ export const CustomerDashboardModal: React.FC = () => {
                           setAuthMode('forgot');
                           setAuthError('');
                         }}
-                        className="text-xs text-[#881337] hover:underline cursor-pointer font-medium"
+                        className="text-xs text-[#15803d] hover:underline cursor-pointer font-medium"
                       >
                         {t('পাসওয়ার্ড ভুলে গেছেন?', 'Forgot Password?')}
                       </button>
@@ -480,7 +481,7 @@ export const CustomerDashboardModal: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isLoading}
-                    className="w-full min-h-[44px] bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-xs sm:text-sm py-3 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-70"
+                    className="w-full min-h-[44px] bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-xs sm:text-sm py-3 rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-70"
                   >
                     <LogIn className="w-4 h-4" />
                     <span>{isLoading ? t('যাচাই করা হচ্ছে...', 'Verifying...') : t('লগইন করুন', 'Sign In')}</span>
@@ -572,7 +573,7 @@ export const CustomerDashboardModal: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isLoading}
-                    className="w-full min-h-[44px] bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-xs sm:text-sm py-3 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-70"
+                    className="w-full min-h-[44px] bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-xs sm:text-sm py-3 rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-70"
                   >
                     <Plus className="w-4 h-4" />
                     <span>{isLoading ? t('প্রসেসিং...', 'Processing...') : t('অ্যাকাউন্ট তৈরি করুন', 'Create Account')}</span>
@@ -644,7 +645,7 @@ export const CustomerDashboardModal: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isLoading}
-                    className="w-full min-h-[44px] bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-xs sm:text-sm py-3 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-70"
+                    className="w-full min-h-[44px] bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-xs sm:text-sm py-3 rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-70"
                   >
                     <CheckCircle className="w-4 h-4" />
                     <span>
@@ -676,7 +677,7 @@ export const CustomerDashboardModal: React.FC = () => {
               <button
                 onClick={() => setActiveTab('orders')}
                 className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'orders' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
+                  activeTab === 'orders' ? 'bg-[#15803d] text-white' : 'text-gray-700 hover:bg-white'
                 }`}
               >
                 <Package className="w-4 h-4 shrink-0" />
@@ -686,7 +687,7 @@ export const CustomerDashboardModal: React.FC = () => {
               <button
                 onClick={() => setActiveTab('profile')}
                 className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'profile' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
+                  activeTab === 'profile' ? 'bg-[#15803d] text-white' : 'text-gray-700 hover:bg-white'
                 }`}
               >
                 <User className="w-4 h-4 shrink-0" />
@@ -696,7 +697,7 @@ export const CustomerDashboardModal: React.FC = () => {
               <button
                 onClick={() => setActiveTab('wishlist')}
                 className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'wishlist' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
+                  activeTab === 'wishlist' ? 'bg-[#15803d] text-white' : 'text-gray-700 hover:bg-white'
                 }`}
               >
                 <Heart className="w-4 h-4 shrink-0" />
@@ -706,7 +707,7 @@ export const CustomerDashboardModal: React.FC = () => {
               <button
                 onClick={() => setActiveTab('addresses')}
                 className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'addresses' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
+                  activeTab === 'addresses' ? 'bg-[#15803d] text-white' : 'text-gray-700 hover:bg-white'
                 }`}
               >
                 <MapPin className="w-4 h-4 shrink-0" />
@@ -716,7 +717,7 @@ export const CustomerDashboardModal: React.FC = () => {
               <button
                 onClick={() => setActiveTab('recent')}
                 className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'recent' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
+                  activeTab === 'recent' ? 'bg-[#15803d] text-white' : 'text-gray-700 hover:bg-white'
                 }`}
               >
                 <Clock className="w-4 h-4 shrink-0" />
@@ -726,7 +727,7 @@ export const CustomerDashboardModal: React.FC = () => {
               <button
                 onClick={() => setActiveTab('notifications')}
                 className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'notifications' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
+                  activeTab === 'notifications' ? 'bg-[#15803d] text-white' : 'text-gray-700 hover:bg-white'
                 }`}
               >
                 <Bell className="w-4 h-4 shrink-0" />
@@ -758,7 +759,7 @@ export const CustomerDashboardModal: React.FC = () => {
                       </p>
                       <button
                         onClick={() => setActiveModal(null)}
-                        className="bg-[#881337] hover:bg-[#6d0f2c] text-white text-xs font-semibold px-4 py-2 min-h-[38px] rounded-xl cursor-pointer transition-colors"
+                        className="bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold px-4 py-2 min-h-[38px] rounded-lg cursor-pointer transition-colors"
                       >
                         {t('কেনাকাটা শুরু করুন', 'Start Shopping')}
                       </button>
@@ -788,7 +789,7 @@ export const CustomerDashboardModal: React.FC = () => {
                                 setTrackingOrderId(ord.id);
                                 setActiveModal('tracking');
                               }}
-                              className="bg-[#881337] hover:bg-[#6d0f2c] text-white px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                              className="bg-[#15803d] hover:bg-[#166534] text-white px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
                             >
                               {t('ট্র্যাক', 'Track')}
                             </button>
@@ -805,50 +806,69 @@ export const CustomerDashboardModal: React.FC = () => {
                         </div>
 
                         <div className="space-y-2">
-                          {ord.items.map((it, idx) => (
-                            <div key={idx} className="flex items-center justify-between gap-2 text-xs">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="w-10 h-10 rounded-md border border-[#e6e3dd] bg-white shrink-0 overflow-hidden flex items-center justify-center">
-                                  {it.product.images[0] ? (
-                                    <img
-                                      src={it.product.images[0]}
-                                      alt={language === 'bn' ? it.product.nameBn : it.product.name}
-                                      referrerPolicy="no-referrer"
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <Package className="w-4 h-4 text-gray-300" />
-                                  )}
+                          {ord.items.map((it, idx) => {
+                            const isBundle = Boolean(it.isBundle && it.bundleId);
+                            const displayPrice =
+                              typeof it.unitPrice === 'number' && Number.isFinite(it.unitPrice)
+                                ? it.unitPrice
+                                : it.product.price;
+                            const displayName = isBundle
+                              ? language === 'bn'
+                                ? it.bundleTitleBn || it.bundleTitle || it.product.nameBn || it.product.name
+                                : it.bundleTitle || it.bundleTitleBn || it.product.name || it.product.nameBn
+                              : language === 'bn'
+                              ? it.product.nameBn || it.product.name
+                              : it.product.name || it.product.nameBn;
+                            return (
+                              <div key={idx} className="flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-10 h-10 rounded-md border border-[#e6e3dd] bg-white shrink-0 overflow-hidden flex items-center justify-center">
+                                    {it.product.images[0] ? (
+                                      <img
+                                        src={it.product.images[0]}
+                                        alt={displayName}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <Package className="w-4 h-4 text-gray-300" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="font-semibold text-[#111827] truncate">{displayName}</p>
+                                    <p className="text-[11px] text-gray-500 tabular-nums">
+                                      {isBundle ? `${t('বান্ডেল', 'Bundle')} · ` : ''}
+                                      {t('পরিমাণ:', 'Qty:')} {it.quantity} · {formatPrice(displayPrice)}
+                                    </p>
+                                  </div>
                                 </div>
-                                <div className="min-w-0">
-                                  <p className="font-semibold text-[#111827] truncate">{language === 'bn' ? it.product.nameBn : it.product.name}</p>
-                                  <p className="text-[11px] text-gray-500">
-                                    {t('পরিমাণ:', 'Qty:')} {it.quantity} · {formatPrice(it.product.price)}
-                                  </p>
-                                </div>
-                              </div>
 
-                              <button
-                                onClick={() => {
-                                  const added = addToCart(it.product, it.quantity, it.selectedColor, it.selectedSize);
-                                  if (added) {
-                                    setActiveModal('cart');
-                                  }
-                                }}
-                                className="bg-white hover:bg-[#111827] hover:text-white text-[#111827] border border-[#e6e3dd] px-3 py-1.5 rounded-lg font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors shrink-0"
-                              >
-                                <RotateCw className="w-3 h-3" />
-                                <span>{t('আবার কিনুন', 'Buy Again')}</span>
-                              </button>
-                            </div>
-                          ))}
+                                <button
+                                  onClick={() => {
+                                    if (isBundle && it.bundleId) {
+                                      addBundleToCart(it.bundleProductIds || [it.product.id], displayPrice, it.bundleId);
+                                    } else {
+                                      const added = addToCart(it.product, it.quantity, it.selectedColor, it.selectedSize);
+                                      if (added) {
+                                        setActiveModal('cart');
+                                      }
+                                    }
+                                  }}
+                                  className="bg-white hover:bg-[#111827] hover:text-white text-[#111827] border border-[#e6e3dd] px-3 py-1.5 rounded-lg font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+                                >
+                                  <RotateCw className="w-3 h-3" />
+                                  <span>{t('আবার কিনুন', 'Buy Again')}</span>
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
 
                         <div className="border-t border-[#e6e3dd] pt-2.5 flex justify-between items-center text-xs font-semibold">
                           <span className="text-gray-500">
                             {t('পেমেন্ট:', 'Payment:')} <span className="uppercase text-[#111827]">{ord.paymentMethod}</span> ({ord.paymentStatus})
                           </span>
-                          <span className="text-[#881337] text-sm font-bold">{formatPrice(ord.totalAmount)}</span>
+                          <span className="price-highlight text-sm">{formatPrice(ord.totalAmount)}</span>
                         </div>
                       </div>
                     ))
@@ -873,12 +893,12 @@ export const CustomerDashboardModal: React.FC = () => {
                       </div>
 
                       <div className="bg-white/10 border border-white/15 p-3.5 rounded-xl text-left sm:text-right shrink-0 tabular-nums">
-                        <span className="text-[11px] text-gray-300 block">রিওয়ার্ড পয়েন্ট</span>
+                        <span className="text-[11px] text-gray-300 block">{t('রিওয়ার্ড পয়েন্ট', 'Reward Points')}</span>
                         <div className="text-xl font-bold text-white mt-0.5">
-                          {myPoints} পয়েন্ট
+                          {t(`${myPoints} পয়েন্ট`, `${myPoints} pts`)}
                         </div>
                         <span className="text-[11px] text-gray-300 block mt-0.5">
-                          সমমূল্য {formatPrice(myCashback)}
+                          {t(`সমমূল্য ${formatPrice(myCashback)}`, `Value ${formatPrice(myCashback)}`)}
                         </span>
                       </div>
                     </div>
@@ -887,16 +907,16 @@ export const CustomerDashboardModal: React.FC = () => {
                   <div className="bg-[#faf9f7] p-5 rounded-xl border border-[#e6e3dd] space-y-4 text-xs">
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-sm text-[#111827] flex items-center gap-2">
-                        <User className="w-4 h-4 text-[#881337]" />
-                        <span>ব্যক্তিগত প্রোফাইল তথ্য</span>
+                        <User className="w-4 h-4 text-[#15803d]" />
+                        <span>{t('ব্যক্তিগত প্রোফাইল তথ্য', 'Personal Profile Information')}</span>
                       </h4>
                       {!isEditingProfile && (
                         <button
                           onClick={() => setIsEditingProfile(true)}
-                          className="text-[#881337] font-semibold flex items-center gap-1 hover:underline cursor-pointer"
+                          className="text-[#15803d] font-semibold flex items-center gap-1 hover:underline cursor-pointer"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
-                          <span>এডিট করুন</span>
+                          <span>{t('এডিট করুন', 'Edit')}</span>
                         </button>
                       )}
                     </div>
@@ -904,72 +924,72 @@ export const CustomerDashboardModal: React.FC = () => {
                     {isEditingProfile ? (
                       <form onSubmit={handleSaveProfile} className="space-y-3">
                         <div>
-                          <label className="block text-gray-700 font-semibold mb-1">পূর্ণ নাম:</label>
+                          <label className="block text-gray-700 font-semibold mb-1">{t('পূর্ণ নাম:', 'Full Name:')}</label>
                           <input
                             type="text"
                             required
                             value={profileName}
                             onChange={e => setProfileName(e.target.value)}
-                            className="w-full min-h-[40px] bg-white border border-[#e6e3dd] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#111827]"
+                            className="w-full min-h-[40px] bg-white border border-[#e6e3dd] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#15803d]"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-gray-700 font-semibold mb-1">মোবাইল নম্বর:</label>
+                          <label className="block text-gray-700 font-semibold mb-1">{t('মোবাইল নম্বর:', 'Phone Number:')}</label>
                           <input
                             type="tel"
                             required
                             value={profilePhone}
                             onChange={e => setProfilePhone(e.target.value)}
-                            className="w-full min-h-[40px] bg-white border border-[#e6e3dd] rounded-lg p-2.5 text-xs font-mono focus:outline-none focus:border-[#111827]"
+                            className="w-full min-h-[40px] bg-white border border-[#e6e3dd] rounded-lg p-2.5 text-xs font-mono focus:outline-none focus:border-[#15803d]"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-gray-700 font-semibold mb-1">ইমেইল ঠিকানা:</label>
+                          <label className="block text-gray-700 font-semibold mb-1">{t('ইমেইল ঠিকানা:', 'Email Address:')}</label>
                           <input
                             type="email"
                             value={profileEmail}
                             onChange={e => setProfileEmail(e.target.value)}
-                            className="w-full min-h-[40px] bg-white border border-[#e6e3dd] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#111827]"
+                            className="w-full min-h-[40px] bg-white border border-[#e6e3dd] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#15803d]"
                           />
                         </div>
 
                         <div className="flex items-center gap-2 pt-1">
                           <button
                             type="submit"
-                            className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold px-4 py-2 min-h-[38px] rounded-lg cursor-pointer transition-colors"
+                            className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-4 py-2 min-h-[38px] rounded-lg cursor-pointer transition-colors"
                           >
-                            সংরক্ষণ করুন
+                            {t('সংরক্ষণ করুন', 'Save Changes')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setIsEditingProfile(false)}
                             className="bg-white border border-[#e6e3dd] hover:border-[#111827] text-[#111827] font-semibold px-4 py-2 min-h-[38px] rounded-lg cursor-pointer transition-colors"
                           >
-                            বাতিল
+                            {t('বাতিল', 'Cancel')}
                           </button>
                         </div>
                       </form>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs tabular-nums">
                         <div className="p-3 bg-white rounded-lg border border-[#e6e3dd]">
-                          <span className="text-gray-500 block text-[11px]">নাম:</span>
+                          <span className="text-gray-500 block text-[11px]">{t('নাম:', 'Name:')}</span>
                           <strong className="text-[#111827] font-semibold">{user.name}</strong>
                         </div>
                         <div className="p-3 bg-white rounded-lg border border-[#e6e3dd]">
-                          <span className="text-gray-500 block text-[11px]">মোবাইল:</span>
+                          <span className="text-gray-500 block text-[11px]">{t('মোবাইল:', 'Phone:')}</span>
                           <strong className="text-[#111827] font-mono font-semibold">{user.phone}</strong>
                         </div>
                         <div className="p-3 bg-white rounded-lg border border-[#e6e3dd]">
-                          <span className="text-gray-500 block text-[11px]">ইমেইল:</span>
-                          <strong className="text-[#111827] font-mono">{user.email || 'দেওয়া হয়নি'}</strong>
+                          <span className="text-gray-500 block text-[11px]">{t('ইমেইল:', 'Email:')}</span>
+                          <strong className="text-[#111827] font-mono">{user.email || t('দেওয়া হয়নি', 'Not provided')}</strong>
                         </div>
                         <div className="p-3 bg-white rounded-lg border border-[#e6e3dd]">
-                          <span className="text-gray-500 block text-[11px]">অ্যাকাউন্ট স্ট্যাটাস:</span>
+                          <span className="text-gray-500 block text-[11px]">{t('অ্যাকাউন্ট স্ট্যাটাস:', 'Account Status:')}</span>
                           <span className="text-[#15803d] font-semibold flex items-center gap-1 mt-0.5">
                             <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>ভেরিফাইড কাস্টমার</span>
+                            <span>{t('ভেরিফাইড কাস্টমার', 'Verified Customer')}</span>
                           </span>
                         </div>
                       </div>
@@ -1010,7 +1030,7 @@ export const CustomerDashboardModal: React.FC = () => {
                     </h4>
                     <button
                       onClick={() => setShowAddAddress(!showAddAddress)}
-                      className="bg-[#881337] hover:bg-[#6d0f2c] text-white text-xs font-semibold px-3.5 py-2 min-h-[36px] rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors"
+                      className="bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold px-3.5 py-2 min-h-[36px] rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>{t('নতুন ঠিকানা যোগ করুন', 'Add Address')}</span>
@@ -1052,7 +1072,7 @@ export const CustomerDashboardModal: React.FC = () => {
                           required
                           value={newArea}
                           onChange={e => setNewArea(e.target.value)}
-                          placeholder="যেমন: ধানমন্ডি, মিরপুর..."
+                          placeholder={t('যেমন: ধানমন্ডি, মিরপুর...', 'e.g., Dhanmondi, Mirpur...')}
                           className="w-full min-h-[38px] bg-white border border-[#e6e3dd] rounded-lg p-2 text-xs"
                         />
                       </div>
@@ -1064,14 +1084,14 @@ export const CustomerDashboardModal: React.FC = () => {
                           required
                           value={newFullAddress}
                           onChange={e => setNewFullAddress(e.target.value)}
-                          placeholder="House, Road, Block..."
+                          placeholder={t('বাড়ি, রোড, ব্লক...', 'House, Road, Block...')}
                           className="w-full min-h-[38px] bg-white border border-[#e6e3dd] rounded-lg p-2 text-xs"
                         />
                       </div>
 
                       <button
                         type="submit"
-                        className="bg-[#881337] hover:bg-[#6d0f2c] text-white text-xs font-semibold px-4 py-2 min-h-[38px] rounded-lg cursor-pointer transition-colors"
+                        className="bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold px-4 py-2 min-h-[38px] rounded-lg cursor-pointer transition-colors"
                       >
                         {t('ঠিকানা সংরক্ষণ করুন', 'Save Address')}
                       </button>
@@ -1098,7 +1118,7 @@ export const CustomerDashboardModal: React.FC = () => {
 
                         <button
                           onClick={() => deleteSavedAddress(addr.id)}
-                          className="text-gray-400 hover:text-[#881337] p-1 cursor-pointer transition-colors"
+                          className="text-gray-400 hover:text-[#b91c1c] p-1 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1144,7 +1164,7 @@ export const CustomerDashboardModal: React.FC = () => {
                         key={notif.id}
                         onClick={() => markNotificationRead(notif.id)}
                         className={`p-3.5 rounded-xl border transition-colors cursor-pointer text-xs ${
-                          notif.read ? 'bg-white border-[#e6e3dd]' : 'bg-[#faf9f7] border-[#881337]/40'
+                          notif.read ? 'bg-white border-[#e6e3dd]' : 'bg-[#f0fdf4] border-[#15803d]/40'
                         }`}
                       >
                         <div className="flex items-center justify-between font-semibold text-[#111827] mb-1">

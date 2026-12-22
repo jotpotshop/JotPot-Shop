@@ -80,7 +80,7 @@ export const HelpMeChooseModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
+      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-lg overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-6 py-4 bg-[#111827] text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -108,19 +108,19 @@ export const HelpMeChooseModal: React.FC = () => {
 
         {/* Steps Progress */}
         <div className="px-6 py-3 bg-[#faf9f7] border-b border-[#e6e3dd] flex items-center justify-between text-xs font-semibold text-gray-500 tabular-nums overflow-x-auto gap-2">
-          <span className={step >= 1 ? 'text-[#881337] whitespace-nowrap' : 'whitespace-nowrap'}>
+          <span className={step >= 1 ? 'text-[#15803d] whitespace-nowrap' : 'whitespace-nowrap'}>
             ১. {t('কার জন্য?', 'For Whom?')}
           </span>
           <span className="text-gray-300">·</span>
-          <span className={step >= 2 ? 'text-[#881337] whitespace-nowrap' : 'whitespace-nowrap'}>
+          <span className={step >= 2 ? 'text-[#15803d] whitespace-nowrap' : 'whitespace-nowrap'}>
             ২. {t('উপলক্ষ', 'Occasion')}
           </span>
           <span className="text-gray-300">·</span>
-          <span className={step >= 3 ? 'text-[#881337] whitespace-nowrap' : 'whitespace-nowrap'}>
+          <span className={step >= 3 ? 'text-[#15803d] whitespace-nowrap' : 'whitespace-nowrap'}>
             ৩. {t('বাজেট', 'Budget')}
           </span>
           <span className="text-gray-300">·</span>
-          <span className={step === 4 ? 'text-[#881337] whitespace-nowrap' : 'whitespace-nowrap'}>
+          <span className={step === 4 ? 'text-[#15803d] whitespace-nowrap' : 'whitespace-nowrap'}>
             ৪. {t('সুপারিশ', 'Matches')}
           </span>
         </div>
@@ -158,7 +158,7 @@ export const HelpMeChooseModal: React.FC = () => {
               <div className="text-center pt-3">
                 <button
                   onClick={() => setStep(2)}
-                  className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold px-6 py-2.5 min-h-[42px] rounded-xl text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-6 py-2.5 min-h-[42px] rounded-xl text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>{t('পরবর্তী ধাপ', 'Next Step')}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -186,7 +186,7 @@ export const HelpMeChooseModal: React.FC = () => {
                           : 'border-[#e6e3dd] bg-white hover:border-gray-400 text-gray-700'
                       }`}
                     >
-                      <Icon className={`w-5 h-5 ${selected ? 'text-[#881337]' : 'text-gray-500'}`} />
+                      <Icon className={`w-5 h-5 ${selected ? 'text-[#15803d]' : 'text-gray-500'}`} />
                       <span className="font-semibold text-xs leading-snug">{t(opt.labelBn, opt.labelEn)}</span>
                     </button>
                   );
@@ -202,7 +202,7 @@ export const HelpMeChooseModal: React.FC = () => {
                 </button>
                 <button
                   onClick={() => setStep(3)}
-                  className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold px-6 py-2.5 min-h-[40px] rounded-xl text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-6 py-2.5 min-h-[40px] rounded-xl text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>{t('পরবর্তী ধাপ', 'Next Step')}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -244,7 +244,7 @@ export const HelpMeChooseModal: React.FC = () => {
                 </button>
                 <button
                   onClick={() => setStep(4)}
-                  className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold px-7 py-2.5 min-h-[40px] rounded-xl text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  className="bg-[#15803d] hover:bg-[#166534] text-white font-semibold px-7 py-2.5 min-h-[40px] rounded-xl text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>{t('পণ্য দেখুন', 'Show Matches')}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -269,7 +269,7 @@ export const HelpMeChooseModal: React.FC = () => {
                 </div>
                 <button
                   onClick={resetWizard}
-                  className="text-xs font-semibold text-[#881337] hover:underline flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="text-xs font-semibold text-[#15803d] hover:underline flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>{t('পুনরায় করুন', 'Start Over')}</span>

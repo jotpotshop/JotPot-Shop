@@ -3,6 +3,7 @@ import {
   Search,
   X,
   Mic,
+  Camera,
   Tag,
   Star,
   Check,
@@ -15,7 +16,9 @@ import {
 import { useShop } from '../context/ShopContext';
 import { parseSmartSearchQuery, filterProductsBySmartSearch } from '../utils/searchParser';
 import { getAvailableStock } from '../utils/inventory';
+import { getLocalizedProductName } from '../utils/localize';
 import { buildCategoryUrl, buildProductUrl, navigateTo } from '../utils/navigation';
+import { PriceDisplay } from './PriceDisplay';
 
 export const SmartSearchModal: React.FC = () => {
   const {
@@ -111,7 +114,7 @@ export const SmartSearchModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label={t('পণ্য খুঁজুন', 'Search Products')}
-        className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto sm:my-8 border border-[#e6e3dd]"
+        className="bg-white rounded-xl w-full max-w-3xl overflow-hidden my-auto sm:my-8 border border-[#e6e3dd]"
       >
         {/* Search Input Bar */}
         <div className="p-3.5 sm:p-5 border-b border-[#e6e3dd] bg-[#faf9f7]">
@@ -130,7 +133,7 @@ export const SmartSearchModal: React.FC = () => {
                   'আপনি কী খুঁজছেন? যেমন: ছেলেদের কালো শার্ট ১০০০ টাকার মধ্যে...',
                   'What are you looking for? e.g. Men black shirt under 1000...'
                 )}
-                className="w-full min-h-[44px] bg-white text-[#111827] text-sm sm:text-base pl-11 pr-20 py-2.5 rounded-xl border border-[#e6e3dd] focus:border-[#111827] focus:outline-none"
+                className="w-full min-h-[44px] bg-white text-[#111827] text-sm sm:text-base pl-11 pr-28 py-2.5 rounded-lg border border-[#e6e3dd] focus:border-[#15803d] focus:outline-none"
               />
               <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                 {inputVal && (
@@ -146,12 +149,21 @@ export const SmartSearchModal: React.FC = () => {
                   </button>
                 )}
                 <button
+                  type="button"
+                  onClick={() => setActiveModal('imageSearch')}
+                  title={t('ছবি দিয়ে খুঁজুন', 'Search by Image / Camera')}
+                  aria-label={t('ছবি দিয়ে খুঁজুন', 'Search by Image or Camera')}
+                  className="p-2 rounded-lg text-[#08783D] hover:bg-[#f0fdf4] transition-colors cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+                <button
                   onClick={handleVoiceListen}
                   title={t('ভয়েস সার্চ', 'Voice Search')}
                   className={`p-2 rounded-lg transition-colors cursor-pointer ${
                     isListening
-                      ? 'bg-[#881337] text-white'
-                      : 'text-gray-500 hover:text-[#881337] hover:bg-[#faf9f7]'
+                      ? 'bg-[#15803d] text-white'
+                      : 'text-gray-500 hover:text-[#15803d] hover:bg-[#faf9f7]'
                   }`}
                 >
                   <Mic className="w-4 h-4" />
@@ -168,7 +180,7 @@ export const SmartSearchModal: React.FC = () => {
           </div>
 
           {isListening && (
-            <div className="mt-2.5 text-xs text-[#881337] font-medium">
+            <div className="mt-2.5 text-xs text-[#15803d] font-medium">
               {t('শুনছি... আপনার প্রয়োজনীয় পণ্যের নাম বলুন', 'Listening... speak the product you want')}
             </div>
           )}
@@ -177,7 +189,7 @@ export const SmartSearchModal: React.FC = () => {
           {(parsed.categoryFilter || parsed.colorFilter || parsed.itemKeyword || parsed.maxPrice) && (
             <div className="mt-3 flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#e6e3dd] text-xs">
               <span className="text-gray-500 font-medium flex items-center gap-1">
-                <Filter className="w-3.5 h-3.5 text-[#881337]" />
+                <Filter className="w-3.5 h-3.5 text-[#15803d]" />
                 <span>{t('শনাক্তকৃত ফিল্টার:', 'Matched filters:')}</span>
               </span>
               {parsed.categoryFilter && (
@@ -197,7 +209,7 @@ export const SmartSearchModal: React.FC = () => {
                 </span>
               )}
               {parsed.maxPrice && (
-                <span className="text-[#881337] font-semibold bg-white border border-[#e6e3dd] px-2.5 py-0.5 rounded-md tabular-nums">
+                <span className="text-[#15803d] font-semibold bg-white border border-[#e6e3dd] px-2.5 py-0.5 rounded-md tabular-nums">
                   {t('সর্বোচ্চ:', 'Max:')} {formatPrice(parsed.maxPrice)}
                 </span>
               )}
@@ -319,9 +331,9 @@ export const SmartSearchModal: React.FC = () => {
                               setActiveModal(null);
                               navigateTo(buildProductUrl(prod.id));
                             }}
-                            className="block text-xs sm:text-sm font-semibold text-[#111827] hover:text-[#881337] line-clamp-2 break-words leading-snug cursor-pointer transition-colors mt-0.5"
+                            className="block text-xs sm:text-sm font-semibold text-[#111827] hover:text-[#15803d] line-clamp-2 break-words leading-snug cursor-pointer transition-colors mt-0.5"
                           >
-                            {language === 'bn' ? prod.nameBn : prod.name}
+                            {getLocalizedProductName(liveProd, language)}
                           </a>
 
                           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-gray-500 mt-1 tabular-nums">
@@ -331,7 +343,7 @@ export const SmartSearchModal: React.FC = () => {
                                 {liveProd.rating} ({liveProd.reviews.length})
                               </span>
                             )}
-                            <span className={`flex items-center font-medium ${isOut ? 'text-[#881337]' : 'text-[#15803d]'}`}>
+                            <span className={`flex items-center font-medium ${isOut ? 'text-[#b91c1c]' : 'text-[#15803d]'}`}>
                               <Check className="w-3 h-3 mr-0.5" />
                               {isOut ? t('স্টক শেষ', 'Out of Stock') : t('স্টকে আছে', 'In Stock')}
                             </span>
@@ -343,23 +355,16 @@ export const SmartSearchModal: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Price and CTA */}
+                      {/* Highlighted Price and CTA */}
                       <div className="text-right shrink-0 tabular-nums">
-                        <div className="flex items-baseline justify-end gap-1.5">
-                          <span className="text-sm sm:text-base font-bold text-[#111827]">
-                            {formatPrice(prod.price)}
-                          </span>
-                          {prod.oldPrice && (
-                            <span className="text-xs text-gray-400 line-through">
-                              {formatPrice(prod.oldPrice)}
-                            </span>
-                          )}
-                        </div>
-                        {prod.discountPercent && (
-                          <span className="text-[11px] font-semibold text-[#881337]">
-                            -{prod.discountPercent}%
-                          </span>
-                        )}
+                        <PriceDisplay
+                          price={liveProd.price}
+                          oldPrice={liveProd.oldPrice}
+                          discountPercent={liveProd.discountPercent}
+                          size="sm"
+                          showDiscountPercent
+                          align="right"
+                        />
 
                         <div className="mt-2 flex items-center justify-end">
                           {isOut ? (
@@ -369,7 +374,7 @@ export const SmartSearchModal: React.FC = () => {
                           ) : (
                             <button
                               onClick={() => addToCart(liveProd, 1)}
-                              className="bg-[#881337] hover:bg-[#6d0f2c] text-white text-xs font-semibold px-3 py-1.5 min-h-[34px] rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors"
+                              className="bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold px-3 py-1.5 min-h-[34px] rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors"
                             >
                               <ShoppingBag className="w-3.5 h-3.5" />
                               <span>{t('ব্যাগে নিন', 'Add')}</span>
@@ -393,7 +398,7 @@ export const SmartSearchModal: React.FC = () => {
               setActiveModal(null);
               navigateTo(buildCategoryUrl('all', { q: inputVal.trim() || null }));
             }}
-            className="text-[#881337] font-semibold hover:underline flex items-center gap-1 cursor-pointer"
+            className="text-[#15803d] font-semibold hover:underline flex items-center gap-1 cursor-pointer"
           >
             <span>{t('সব পণ্য দেখুন', 'View All')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
