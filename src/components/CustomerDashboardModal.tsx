@@ -6,7 +6,6 @@ import {
   Heart,
   MapPin,
   Clock,
-  Tag,
   Bell,
   LogOut,
   LogIn,
@@ -22,8 +21,6 @@ import {
   ShieldCheck,
   Award,
   Edit2,
-  Copy,
-  Check,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { ProductCard } from './ProductCard';
@@ -46,7 +43,6 @@ export const CustomerDashboardModal: React.FC = () => {
     savedAddresses,
     addSavedAddress,
     deleteSavedAddress,
-    coupons,
     notifications,
     markNotificationRead,
     addToCart,
@@ -58,7 +54,7 @@ export const CustomerDashboardModal: React.FC = () => {
   } = useShop();
 
   const [activeTab, setActiveTab] = useState<
-    'orders' | 'profile' | 'wishlist' | 'addresses' | 'recent' | 'coupons' | 'notifications'
+    'orders' | 'profile' | 'wishlist' | 'addresses' | 'recent' | 'notifications'
   >('orders');
 
   const [authMode, setAuthMode] = useState<'password' | 'register' | 'forgot'>('password');
@@ -87,7 +83,6 @@ export const CustomerDashboardModal: React.FC = () => {
   const [authError, setAuthError] = useState('');
   const [authSuccess, setAuthSuccess] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [copiedCoupon, setCopiedCoupon] = useState<string | null>(null);
 
   const [showAddAddress, setShowAddAddress] = useState(false);
   const [newLabel, setNewLabel] = useState<'Home' | 'Office'>('Home');
@@ -98,8 +93,12 @@ export const CustomerDashboardModal: React.FC = () => {
   useEffect(() => {
     if (activeModal === 'register') {
       setAuthMode('register');
+    } else if (activeModal === 'forgot') {
+      setAuthMode('forgot');
     } else if (activeModal === 'login') {
       setAuthMode('password');
+    } else if (activeModal === 'myOrders') {
+      setActiveTab('orders');
     }
     setAuthError('');
     setAuthSuccess('');
@@ -114,7 +113,15 @@ export const CustomerDashboardModal: React.FC = () => {
     }
   }, [user.isLoggedIn, user.name, user.phone, user.email]);
 
-  if (activeModal !== 'account' && activeModal !== 'login' && activeModal !== 'register') return null;
+  if (
+    activeModal !== 'account' &&
+    activeModal !== 'login' &&
+    activeModal !== 'register' &&
+    activeModal !== 'forgot' &&
+    activeModal !== 'myOrders'
+  ) {
+    return null;
+  }
 
   const wishedProducts = products.filter(p => p.isPublished !== false && wishlist.includes(p.id));
   const recentProducts = products.filter(p => p.isPublished !== false && recentlyViewed.includes(p.id));
@@ -124,6 +131,7 @@ export const CustomerDashboardModal: React.FC = () => {
 
   const myOrders = orders.filter(o => {
     if (!user.isLoggedIn) return false;
+    if (user.uid && o.customerUid && o.customerUid === user.uid) return true;
     const oPhone = (o.phone || '').replace(/\D/g, '');
     const oEmail = (o.email || '').toLowerCase().trim();
     if (customerCleanPhone && oPhone && oPhone === customerCleanPhone) return true;
@@ -286,8 +294,8 @@ export const CustomerDashboardModal: React.FC = () => {
       id: `addr-${Date.now()}`,
       label: newLabel,
       labelBn: newLabel === 'Home' ? 'বাসা' : 'অফিস',
-      name: user.name || 'Shopper',
-      phone: user.phone || '017XXXXXXXX',
+      name: user.name || '',
+      phone: user.phone || '',
       district: newDistrict,
       area: newArea,
       fullAddress: newFullAddress,
@@ -297,15 +305,9 @@ export const CustomerDashboardModal: React.FC = () => {
     setNewFullAddress('');
   };
 
-  const handleCopyCoupon = (code: string) => {
-    navigator.clipboard.writeText(code);
-    setCopiedCoupon(code);
-    setTimeout(() => setCopiedCoupon(null), 2000);
-  };
-
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Top Header */}
         <div className="px-6 py-4 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7]">
           <div className="flex items-center gap-3 min-w-0">
@@ -712,16 +714,6 @@ export const CustomerDashboardModal: React.FC = () => {
               </button>
 
               <button
-                onClick={() => setActiveTab('coupons')}
-                className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'coupons' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
-                }`}
-              >
-                <Tag className="w-4 h-4 shrink-0" />
-                <span className="truncate">{t('আমার কুপন', 'Coupons')}</span>
-              </button>
-
-              <button
                 onClick={() => setActiveTab('recent')}
                 className={`w-full text-left px-3.5 py-2.5 min-h-[38px] rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'recent' ? 'bg-[#111827] text-white' : 'text-gray-700 hover:bg-white'
@@ -1109,38 +1101,6 @@ export const CustomerDashboardModal: React.FC = () => {
                           className="text-gray-400 hover:text-[#881337] p-1 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Coupons */}
-              {activeTab === 'coupons' && (
-                <div className="space-y-4">
-                  <h4 className="font-editorial text-base font-bold text-[#111827]">
-                    {t('কুপন ও ভাউচার', 'Active Coupons & Vouchers')}
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums">
-                    {coupons.map(cp => (
-                      <div key={cp.code} className="bg-[#faf9f7] p-4 rounded-xl border border-[#e6e3dd] flex justify-between items-center gap-3 text-xs">
-                        <div>
-                          <span className="font-mono font-bold text-[#881337] text-sm tracking-wider block">
-                            {cp.code}
-                          </span>
-                          <p className="text-[#111827] font-medium mt-0.5">
-                            {language === 'bn' ? cp.descriptionBn : cp.description}
-                          </p>
-                          <p className="text-[11px] text-gray-500 mt-1">মেয়াদ: {cp.expiryDate}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyCoupon(cp.code)}
-                          className="bg-white hover:bg-[#111827] hover:text-white text-[#111827] border border-[#e6e3dd] font-semibold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-                        >
-                          {copiedCoupon === cp.code ? <Check className="w-3.5 h-3.5 text-[#15803d]" /> : <Copy className="w-3.5 h-3.5" />}
-                          <span>{copiedCoupon === cp.code ? t('কপি হয়েছে', 'Copied') : t('কপি', 'Copy')}</span>
                         </button>
                       </div>
                     ))}

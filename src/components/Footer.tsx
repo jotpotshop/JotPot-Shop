@@ -1,10 +1,21 @@
 import React from 'react';
 import { Phone, Mail, MapPin, Store } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
+import { buildCategoryUrl, navigateTo } from '../utils/navigation';
+import { isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
 
 export const Footer: React.FC = () => {
-  const { language, t, setSelectedCategory, setActiveModal, websiteSettings, categories } = useShop();
+  const { language, t, websiteSettings, categories } = useShop();
   const [logoErr, setLogoErr] = React.useState(false);
+
+  const hotlineRaw = (websiteSettings.hotline || '').trim();
+  const hasHotline = hotlineRaw.length > 0 && isValidCustomerPhone(hotlineRaw);
+  const dialerHotline = sanitizePhoneForDialer(hotlineRaw);
+  const supportEmail = (websiteSettings.supportEmail || '').trim();
+  const officeAddress =
+    language === 'bn'
+      ? (websiteSettings.officeAddressBn || websiteSettings.officeAddress || '').trim()
+      : (websiteSettings.officeAddress || websiteSettings.officeAddressBn || '').trim();
 
   React.useEffect(() => {
     setLogoErr(false);
@@ -65,24 +76,40 @@ export const Footer: React.FC = () => {
             </p>
 
             <div className="space-y-2 text-gray-300 pt-1">
-              <div className="flex items-center space-x-2.5 tabular-nums">
-                <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                <span>
-                  {t('হেল্পলাইন:', 'Helpline:')} <strong className="text-white">{websiteSettings.hotline || '01800-JOTPOT'}</strong> (৯টা – রাত ১১টা)
-                </span>
-              </div>
-              <div className="flex items-center space-x-2.5">
-                <Mail className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                <span>{t('ইমেইল:', 'Email:')} {websiteSettings.supportEmail || 'support@jotpotshop.com'}</span>
-              </div>
-              <div className="flex items-start space-x-2.5">
-                <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
-                <span className="leading-relaxed">
-                  {language === 'bn'
-                    ? websiteSettings.officeAddressBn || websiteSettings.officeAddress || 'লেভেল ৫, কনকর্ড টাওয়ার, রোড ১১, বনানী, ঢাকা-১২১৩'
-                    : websiteSettings.officeAddress || 'Level 5, Concord Tower, Road 11, Banani, Dhaka-1213'}
-                </span>
-              </div>
+              {hasHotline && (
+                <div className="flex items-center space-x-2.5 tabular-nums">
+                  <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  <span>
+                    {t('হেল্পলাইন:', 'Helpline:')}{' '}
+                    <a
+                      href={`tel:${dialerHotline}`}
+                      className="font-semibold text-white hover:underline"
+                    >
+                      {hotlineRaw}
+                    </a>
+                  </span>
+                </div>
+              )}
+              {supportEmail && (
+                <div className="flex items-center space-x-2.5">
+                  <Mail className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  <span>
+                    {t('ইমেইল:', 'Email:')}{' '}
+                    <a
+                      href={`mailto:${supportEmail}`}
+                      className="text-gray-200 hover:text-white hover:underline break-all"
+                    >
+                      {supportEmail}
+                    </a>
+                  </span>
+                </div>
+              )}
+              {officeAddress && (
+                <div className="flex items-start space-x-2.5">
+                  <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{officeAddress}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -94,15 +121,17 @@ export const Footer: React.FC = () => {
             <ul className="space-y-2.5 text-gray-400">
               {categories.slice(0, 6).map(c => (
                 <li key={c.id}>
-                  <button
-                    onClick={() => {
-                      setSelectedCategory(c.id);
-                      window.scrollTo({ top: 300, behavior: 'smooth' });
+                  <a
+                    href={buildCategoryUrl(c.id)}
+                    onClick={e => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                      e.preventDefault();
+                      navigateTo(buildCategoryUrl(c.id));
                     }}
-                    className="hover:text-white transition-colors cursor-pointer text-left"
+                    className="hover:text-white transition-colors cursor-pointer text-left inline-block"
                   >
                     {language === 'bn' ? c.nameBn : c.name}
-                  </button>
+                  </a>
                 </li>
               ))}
             </ul>
@@ -115,29 +144,95 @@ export const Footer: React.FC = () => {
             </h4>
             <ul className="space-y-2.5 text-gray-400">
               <li>
-                <button onClick={() => setActiveModal('tracking')} className="hover:text-white cursor-pointer text-left">
+                <a
+                  href="/track-order"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigateTo('/track-order');
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer inline-block"
+                >
                   {t('অর্ডার ট্র্যাক করুন', 'Track Order')}
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => setActiveModal('support')} className="hover:text-white cursor-pointer text-left">
-                  {t('রিটার্ন ও রিফান্ড নীতিমালা', 'Return & Refund Policy')}
-                </button>
+                <a
+                  href="/help"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigateTo('/help');
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer inline-block"
+                >
+                  {t('সহায়তা ও রিটার্ন নীতিমালা', 'Help & Return Policy')}
+                </a>
               </li>
               <li>
-                <button onClick={() => setActiveModal('support')} className="hover:text-white cursor-pointer text-left">
-                  {t('ডেলিভারি চার্জ ও সময়সীমা', 'Delivery Info')}
-                </button>
-              </li>
-              <li>
-                <button onClick={() => setActiveModal('support')} className="hover:text-white cursor-pointer text-left">
+                <a
+                  href="/faq"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigateTo('/faq');
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer inline-block"
+                >
                   {t('সচরাচর জিজ্ঞাসিত প্রশ্ন', 'FAQ')}
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => setActiveModal('account')} className="hover:text-white cursor-pointer text-left">
+                <a
+                  href="/contact"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigateTo('/contact');
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer inline-block"
+                >
+                  {t('যোগাযোগ করুন', 'Contact Us')}
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/privacy-policy"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigateTo('/privacy-policy');
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer inline-block"
+                >
+                  {t('গোপনীয়তা নীতিমালা', 'Privacy Policy')}
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/terms"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigateTo('/terms');
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer inline-block"
+                >
+                  {t('ব্যবহারের শর্তাবলি', 'Terms & Conditions')}
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/profile"
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigateTo('/profile');
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer inline-block"
+                >
                   {t('আমার অ্যাকাউন্ট ও পছন্দের তালিকা', 'My Account & Wishlist')}
-                </button>
+                </a>
               </li>
             </ul>
           </div>

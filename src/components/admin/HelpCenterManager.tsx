@@ -973,7 +973,7 @@ export const HelpCenterManager: React.FC = () => {
               <div className="flex flex-wrap items-center gap-3">
                 <input
                   type="text"
-                  placeholder="01800568768"
+                  placeholder="01XXXXXXXXX"
                   value={draftSettings.contactButtons.directCall.phone}
                   onChange={e =>
                     setDraftSettings({

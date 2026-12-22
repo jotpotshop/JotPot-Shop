@@ -17,6 +17,7 @@ import {
 import { useShop } from '../context/ShopContext';
 import { getAvailableStock, getStockStatusInfo } from '../utils/inventory';
 import { renderFormattedDescription } from '../utils/sanitizeHtml';
+import { buildProductUrl, navigateTo } from '../utils/navigation';
 
 export const QuickViewModal: React.FC = () => {
   const {
@@ -28,6 +29,7 @@ export const QuickViewModal: React.FC = () => {
     t,
     formatPrice,
     addToCart,
+    startBuyNow,
     toggleWishlist,
     isInWishlist,
     products,
@@ -54,8 +56,8 @@ export const QuickViewModal: React.FC = () => {
 
   const product = products.find(p => p.id === quickViewProduct.id) || quickViewProduct;
   const isWished = isInWishlist(product.id);
-  const currentColor = selectedColor || product.colors[0] || '';
-  const currentSize = selectedSize || product.sizes[0] || '';
+  const currentColor = selectedColor || product.colors?.[0] || '';
+  const currentSize = selectedSize || product.sizes?.[0] || '';
 
   const availableStock = getAvailableStock(product, currentColor, currentSize);
   const stockInfo = getStockStatusInfo(product, currentColor, currentSize, language);
@@ -81,21 +83,19 @@ export const QuickViewModal: React.FC = () => {
 
   const handleBuyNow = () => {
     if (isOutOfStock || validQuantity <= 0) return;
-    const added = addToCart(product, validQuantity, currentColor, currentSize);
-    if (added) {
-      setActiveModal('checkout');
-    }
+    startBuyNow(product, validQuantity, currentColor, currentSize);
   };
 
   const handleShare = () => {
-    navigator.clipboard?.writeText(window.location.href);
+    const shareUrl = `${window.location.origin}${buildProductUrl(product.id)}`;
+    navigator.clipboard?.writeText(shareUrl);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col border border-[#e6e3dd]">
+      <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col border border-[#e6e3dd]">
         {/* Header bar */}
         <div className="px-5 py-3.5 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7]">
           <div className="flex items-center gap-2 text-xs text-gray-600 min-w-0">
@@ -427,17 +427,34 @@ export const QuickViewModal: React.FC = () => {
                 </button>
               </div>
 
-              <button
-                onClick={() => toggleWishlist(product.id)}
-                className="w-full text-xs font-medium text-gray-600 hover:text-[#881337] py-1.5 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Heart className={`w-4 h-4 ${isWished ? 'fill-[#881337] text-[#881337]' : ''}`} />
-                <span>
-                  {isWished
-                    ? t('উইশলিস্ট থেকে বাদ দিন', 'Remove from Wishlist')
-                    : t('উইশলিস্টে রাখুন', 'Save to Wishlist')}
-                </span>
-              </button>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  onClick={() => toggleWishlist(product.id)}
+                  className="text-xs font-medium text-gray-600 hover:text-[#881337] py-1.5 flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Heart className={`w-4 h-4 ${isWished ? 'fill-[#881337] text-[#881337]' : ''}`} />
+                  <span>
+                    {isWished
+                      ? t('উইশলিস্ট থেকে বাদ দিন', 'Remove from Wishlist')
+                      : t('উইশলিস্টে রাখুন', 'Save to Wishlist')}
+                  </span>
+                </button>
+
+                <a
+                  href={buildProductUrl(product.id)}
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setActiveModal(null);
+                    setQuickViewProduct(null);
+                    navigateTo(buildProductUrl(product.id));
+                  }}
+                  className="text-xs font-semibold text-[#881337] hover:underline flex items-center gap-1"
+                >
+                  <span>{t('সম্পূর্ণ বিবরণ দেখুন', 'Full Details')}</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </a>
+              </div>
             </div>
           </div>
         </div>

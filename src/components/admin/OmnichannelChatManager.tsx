@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   MessageSquare,
   Send,
@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Power,
   PowerOff,
+  ArrowLeft,
+  UserCheck,
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { MessageChannel } from '../../types';
@@ -19,6 +21,8 @@ export const OmnichannelChatManager: React.FC = () => {
     replyToConversation,
     markConversationAsRead,
     updateConversationStatus,
+    assignConversationStaff,
+    staffAccounts,
     toggleAiSalesAgent,
     liveChatSettings,
     products,
@@ -27,17 +31,24 @@ export const OmnichannelChatManager: React.FC = () => {
     t,
   } = useShop();
 
-  const [channelFilter, setChannelFilter] = useState<'all' | MessageChannel>('all');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'waiting' | MessageChannel>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
     return conversations[0]?.id || '';
   });
+  const [mobileView, setMobileView] = useState<'list' | 'thread'>('list');
   const [replyText, setReplyText] = useState('');
   const [selectedProductAttachment, setSelectedProductAttachment] = useState<string>('');
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Filter conversations
+  const waitingCount = conversations.filter(c => c.status === 'waiting').length;
   const filteredConversations = conversations.filter(c => {
-    if (channelFilter !== 'all' && c.channel !== channelFilter) return false;
+    if (channelFilter === 'waiting') {
+      if (c.status !== 'waiting') return false;
+    } else if (channelFilter !== 'all' && c.channel !== channelFilter) {
+      return false;
+    }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matchName = c.customerName.toLowerCase().includes(q);
@@ -50,8 +61,12 @@ export const OmnichannelChatManager: React.FC = () => {
 
   const activeConv = conversations.find(c => c.id === selectedConvId) || filteredConversations[0] || null;
 
-  const handleSendReply = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Auto scroll to newest message when active conversation updates
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeConv?.id, activeConv?.messages?.length]);
+
+  const sendReply = () => {
     if (!activeConv || !replyText.trim()) return;
 
     replyToConversation(
@@ -62,6 +77,11 @@ export const OmnichannelChatManager: React.FC = () => {
     );
     setReplyText('');
     setSelectedProductAttachment('');
+  };
+
+  const handleSendReply = (e: React.FormEvent) => {
+    e.preventDefault();
+    sendReply();
   };
 
   const handleQuickInsert = (text: string) => {
@@ -182,7 +202,11 @@ export const OmnichannelChatManager: React.FC = () => {
       {/* Main Inbox Two-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Column: Conversation Directory & Channel Filters */}
-        <div className="lg:col-span-4 bg-white rounded-3xl border border-[#e6e3dd] shadow-xs p-3 space-y-3 flex flex-col h-[650px]">
+        <div
+          className={`lg:col-span-4 bg-white rounded-3xl border border-[#e6e3dd] shadow-xs p-3 space-y-3 flex flex-col h-[70dvh] lg:h-[650px] ${
+            mobileView === 'thread' ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
           {/* Channel Filter Buttons */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-bold scrollbar-none">
             <button
@@ -194,6 +218,16 @@ export const OmnichannelChatManager: React.FC = () => {
               }`}
             >
               সব ({conversations.length})
+            </button>
+            <button
+              onClick={() => setChannelFilter('waiting')}
+              className={`px-3 py-1.5 min-h-[36px] rounded-xl cursor-pointer whitespace-nowrap transition-colors tabular-nums ${
+                channelFilter === 'waiting'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
+              }`}
+            >
+              অপেক্ষমান ({waitingCount})
             </button>
             <button
               onClick={() => setChannelFilter('livechat')}
@@ -243,7 +277,7 @@ export const OmnichannelChatManager: React.FC = () => {
           <div className="flex-1 overflow-y-auto space-y-2 pr-1">
             {filteredConversations.length === 0 ? (
               <div className="text-center py-12 text-gray-500 text-xs">
-                কোনো বার্তা পাওয়া যায়নি
+                {conversations.length === 0 ? 'এখনো কোনো কথোপকথন নেই' : 'কোনো বার্তা পাওয়া যায়নি'}
               </div>
             ) : (
               filteredConversations.map(conv => {
@@ -252,7 +286,10 @@ export const OmnichannelChatManager: React.FC = () => {
                 return (
                   <button
                     key={conv.id}
-                    onClick={() => setSelectedConvId(conv.id)}
+                    onClick={() => {
+                      setSelectedConvId(conv.id);
+                      setMobileView('thread');
+                    }}
                     className={`w-full text-left p-3 rounded-2xl border transition-colors cursor-pointer relative ${
                       isSelected
                         ? 'border-[#881337] bg-[#faf9f7]'
@@ -297,12 +334,24 @@ export const OmnichannelChatManager: React.FC = () => {
         </div>
 
         {/* Right Column: Chat History & Reply Workspace */}
-        <div className="lg:col-span-8 bg-white rounded-3xl border border-[#e6e3dd] shadow-xs flex flex-col h-[650px] overflow-hidden">
+        <div
+          className={`lg:col-span-8 bg-white rounded-3xl border border-[#e6e3dd] shadow-xs flex flex-col h-[70dvh] lg:h-[650px] overflow-hidden ${
+            mobileView === 'list' ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
           {activeConv ? (
             <>
               {/* Header Bar */}
               <div className="p-4 border-b border-[#e6e3dd] bg-[#faf9f7] flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center space-x-3">
+                  <button
+                    type="button"
+                    onClick={() => setMobileView('list')}
+                    className="lg:hidden p-2 rounded-xl bg-white border border-[#e6e3dd] text-[#111827] hover:bg-gray-100 cursor-pointer"
+                    aria-label="Back to conversations"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
                   <div className="w-10 h-10 rounded-2xl bg-[#881337] text-white font-bold text-sm flex items-center justify-center shrink-0">
                     {activeConv.customerName.charAt(0)}
                   </div>
@@ -323,15 +372,54 @@ export const OmnichannelChatManager: React.FC = () => {
                       {activeConv.customerPhone && (
                         <span className="font-mono tabular-nums">{activeConv.customerPhone}</span>
                       )}
-                      <span>•</span>
-                      <span className="text-[#15803d] font-semibold">
-                        সরাসরি কথোপকথন চলমান
+                      {activeConv.customerPhone && <span>•</span>}
+                      <span
+                        className={`font-semibold ${
+                          activeConv.status === 'waiting'
+                            ? 'text-amber-700'
+                            : activeConv.status === 'resolved'
+                            ? 'text-gray-500'
+                            : 'text-[#15803d]'
+                        }`}
+                      >
+                        {activeConv.status === 'waiting'
+                          ? 'মানব সাপোর্ট অপেক্ষায়'
+                          : activeConv.status === 'resolved'
+                          ? 'সমাধান হয়েছে'
+                          : 'কথোপকথন খোলা'}
                       </span>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {/* Assign Staff Dropdown */}
+                  {staffAccounts.length > 0 && (
+                    <div className="flex items-center gap-1 bg-white border border-[#e6e3dd] rounded-xl px-2 py-1 text-[10px]">
+                      <UserCheck className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+                      <select
+                        value={activeConv.assignedStaffId || ''}
+                        onChange={e => {
+                          const staffId = e.target.value;
+                          const matched = staffAccounts.find(s => s.id === staffId);
+                          assignConversationStaff(
+                            activeConv.id,
+                            staffId,
+                            matched?.name || ''
+                          );
+                        }}
+                        className="bg-transparent text-[#111827] font-semibold focus:outline-none cursor-pointer"
+                        aria-label="Assign staff"
+                      >
+                        <option value="">স্টাফ বরাদ্দ নেই</option>
+                        {staffAccounts.map(s => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.role})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   {activeConv.unreadCount > 0 && (
                     <button
                       type="button"
@@ -366,17 +454,17 @@ export const OmnichannelChatManager: React.FC = () => {
 
                   <span
                     className={`text-[10px] font-bold px-2.5 py-1 rounded-xl border ${
-                      activeConv.status === 'open'
+                      activeConv.status === 'waiting'
                         ? 'bg-amber-50 text-amber-800 border-amber-200'
-                        : activeConv.status === 'waiting'
+                        : activeConv.status === 'open'
                         ? 'bg-white text-[#111827] border-[#e6e3dd]'
                         : 'bg-[#f0fdf4] text-[#15803d] border-[#bbf7d0]'
                     }`}
                   >
-                    {activeConv.status === 'open'
-                      ? 'অপেক্ষমান'
-                      : activeConv.status === 'waiting'
-                      ? 'রিপ্লাই পাঠানো হয়েছে'
+                    {activeConv.status === 'waiting'
+                      ? 'মানব সাপোর্ট অপেক্ষমান'
+                      : activeConv.status === 'open'
+                      ? 'চলমান'
                       : 'সমাধান হয়েছে'}
                   </span>
                 </div>
@@ -465,6 +553,7 @@ export const OmnichannelChatManager: React.FC = () => {
                     </div>
                   );
                 })}
+                <div ref={messagesEndRef} />
               </div>
 
               {/* Quick Preset Buttons Strip */}
@@ -535,7 +624,13 @@ export const OmnichannelChatManager: React.FC = () => {
                     required
                     value={replyText}
                     onChange={e => setReplyText(e.target.value)}
-                    placeholder="কাস্টমারকে সরাসরি রিপ্লাই লিখুন (সুপার এডমিন, এডমিন, ম্যানেজার ও স্টাফ যে কেউ উত্তর দিতে পারেন)..."
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendReply();
+                      }
+                    }}
+                    placeholder="কাস্টমারকে সরাসরি রিপ্লাই লিখুন (Enter পাঠাতে, Shift+Enter নতুন লাইন)..."
                     className="flex-1 bg-white border border-[#e6e3dd] rounded-2xl p-2.5 text-xs text-[#111827] focus:outline-hidden focus:border-[#881337] resize-none leading-relaxed"
                   />
                   <button

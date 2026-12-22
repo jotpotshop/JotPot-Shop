@@ -11,8 +11,26 @@ export type NeedTag =
   | 'formal'
   | 'everyday';
 
+export interface ProductImageMeta {
+  productId: string;
+  imageId: string;
+  objectKey: string;
+  imageUrl: string;
+  thumbnailUrl?: string;
+  thumbnailKey?: string;
+  displayOrder: number;
+  isPrimary: boolean;
+  uploadedAt: string;
+  contentType?: string;
+  fileSize?: number;
+  width?: number;
+  height?: number;
+  sourceHash?: string;
+}
+
 export interface Product {
   id: string;
+  slug?: string;
   name: string;
   nameBn: string;
   category: string;
@@ -31,6 +49,7 @@ export interface Product {
   colors: string[];
   sizes: string[];
   images: string[];
+  productImages?: ProductImageMeta[];
   videoUrl?: string;
   description: string;
   descriptionBn: string;
@@ -118,6 +137,8 @@ export interface OrderTimelineStep {
   completed: boolean;
   description: string;
   descriptionBn: string;
+  actor?: string;
+  actorRole?: string;
 }
 
 export type CourierPartner =
@@ -198,6 +219,29 @@ export interface Order {
   callLogs?: OrderCallLog[];
   confirmedBy?: string;
   confirmedAt?: string;
+  adminNotes?: string;
+  // Soft Delete & Archive (Super Admin only)
+  isDeleted?: boolean;
+  deletedAt?: string;
+  deletedBy?: string;
+  deletedByUid?: string;
+  deletedByEmail?: string;
+  deleteReason?: string;
+}
+
+export interface OrderAuditLogEntry {
+  id: string;
+  orderId: string;
+  customerName?: string;
+  action: 'status_change' | 'soft_delete' | 'restore' | 'permanent_delete' | 'note_updated' | 'bulk_soft_delete';
+  previousValue?: string;
+  newValue?: string;
+  reason?: string;
+  actorName: string;
+  actorRole: string;
+  actorUid?: string;
+  actorEmail?: string;
+  timestamp: string;
 }
 
 export interface Coupon {
@@ -205,10 +249,20 @@ export interface Coupon {
   discountType: 'percentage' | 'fixed';
   discountValue: number;
   minPurchase: number;
+  maxDiscount?: number;
+  startDate?: string;
+  expiryDate: string;
+  usageLimit?: number;
+  perCustomerUsageLimit?: number;
+  usageCount?: number;
+  customerUsage?: Record<string, number>;
+  applicableProductIds?: string[];
+  applicableCategories?: string[];
   description: string;
   descriptionBn: string;
   active: boolean;
-  expiryDate: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface UserNotification {
@@ -437,6 +491,26 @@ export interface LiveChatSettings {
 
 export type MessageChannel = 'livechat' | 'whatsapp' | 'messenger';
 
+export interface AiSuggestedProduct {
+  id: string;
+  name: string;
+  nameBn?: string;
+  price: number;
+  originalPrice?: number;
+  image?: string;
+  stock: number;
+  category?: string;
+  colors?: string[];
+  sizes?: string[];
+}
+
+export interface AiProposedBagAction {
+  productId: string;
+  quantity: number;
+  selectedColor?: string;
+  selectedSize?: string;
+}
+
 export interface UnifiedMessage {
   id: string;
   sender: 'customer' | 'staff' | 'ai';
@@ -447,6 +521,12 @@ export interface UnifiedMessage {
   productName?: string;
   productPrice?: number;
   productImage?: string;
+  suggestedProducts?: AiSuggestedProduct[];
+  proposedBagAction?: AiProposedBagAction;
+  openBag?: boolean;
+  openCheckout?: boolean;
+  isError?: boolean;
+  isHandoverNotice?: boolean;
 }
 
 export interface UnifiedConversation {
@@ -457,6 +537,8 @@ export interface UnifiedConversation {
   customerPhone?: string;
   customerEmail?: string;
   customerAvatar?: string;
+  assignedStaffId?: string;
+  assignedStaffName?: string;
   unreadCount: number;
   lastMessage: string;
   lastMessageTime: string;

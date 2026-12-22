@@ -1,17 +1,23 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { ProductCard } from './ProductCard';
 import { OCCASIONS_LIST } from '../data/occasionsData';
 import { NeedTag } from '../types';
+import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 
 export const ShopByNeedSection: React.FC = () => {
-  const { language, t, products, selectedNeed, setSelectedNeed } = useShop();
+  const { language, t, products } = useShop();
+  const [activeNeed, setActiveNeed] = useState<NeedTag>('gift');
 
-  const activeNeed = (selectedNeed || 'gift') as NeedTag;
   const publishedProducts = products.filter(p => p.isPublished !== false);
   const matchingProducts = publishedProducts
     .filter(p => Array.isArray(p.needTags) && p.needTags.includes(activeNeed))
     .slice(0, 8);
+
+  const totalMatchingCount = publishedProducts.filter(
+    p => Array.isArray(p.needTags) && p.needTags.includes(activeNeed)
+  ).length;
 
   const activeOccasionConfig = OCCASIONS_LIST.find(o => o.id === activeNeed);
 
@@ -23,14 +29,24 @@ export const ShopByNeedSection: React.FC = () => {
             {t('প্রয়োজন ও উপলক্ষ অনুযায়ী খুঁজুন', 'Shop by Occasion & Need')}
           </h2>
           <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-            {t('আপনার উপলক্ষ বা দৈনন্দিন ব্যবহার অনুযায়ী মানানসই পণ্য বেছে নিন', 'Browse items tailored to your occasion or daily routine')}
+            {activeOccasionConfig
+              ? (language === 'bn' ? activeOccasionConfig.descriptionBn : activeOccasionConfig.descriptionEn)
+              : t('আপনার উপলক্ষ বা দৈনন্দিন ব্যবহার অনুযায়ী মানানসই পণ্য বেছে নিন', 'Browse items tailored to your occasion or daily routine')}
           </p>
         </div>
 
-        {activeOccasionConfig && (
-          <p className="text-xs text-gray-600 font-medium self-start sm:self-auto">
-            {language === 'bn' ? activeOccasionConfig.descriptionBn : activeOccasionConfig.descriptionEn}
-          </p>
+        {totalMatchingCount > 0 && (
+          <a
+            href={buildCategoryUrl('all', { need: activeNeed })}
+            onClick={e => {
+              e.preventDefault();
+              navigateTo(buildCategoryUrl('all', { need: activeNeed }));
+            }}
+            className="text-xs font-semibold text-[#881337] hover:underline inline-flex items-center space-x-1 self-start sm:self-auto shrink-0"
+          >
+            <span>{t('সব দেখুন', 'View All')}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </a>
         )}
       </div>
 
@@ -42,7 +58,8 @@ export const ShopByNeedSection: React.FC = () => {
           return (
             <button
               key={opt.id}
-              onClick={() => setSelectedNeed(opt.id)}
+              type="button"
+              onClick={() => setActiveNeed(opt.id)}
               className={`flex items-center space-x-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-medium transition-colors shrink-0 cursor-pointer border ${
                 isSelected
                   ? 'bg-[#111827] text-white border-[#111827]'

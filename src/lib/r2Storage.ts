@@ -18,12 +18,30 @@ export interface UploadAssetResult {
   fileId: string;
   downloadUrl: string;
   thumbnailUrl?: string;
+  thumbnailKey?: string;
   storagePath: string;
   storageType: 'cloudflare_r2';
   fileSize: number;
   width?: number;
   height?: number;
   contentType: string;
+  createdAt?: string;
+}
+
+/**
+ * Computes a deterministic SHA-256 fingerprint of a file for duplicate upload prevention.
+ */
+export async function computeFileHash(file: File): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const buf = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // Fallback below if Web Crypto subtle is unavailable
+  }
+  return `${file.name.toLowerCase()}:${file.size}:${file.lastModified}`;
 }
 
 export interface StorageStatusResponse {
@@ -395,12 +413,14 @@ export async function uploadAssetToR2(
     fileId: uploadRes.fileId,
     downloadUrl: uploadRes.publicUrl,
     thumbnailUrl: uploadRes.thumbnailUrl,
+    thumbnailKey: uploadRes.thumbnailKey,
     storagePath: uploadRes.objectKey,
     storageType: 'cloudflare_r2',
     fileSize: Number(uploadRes.fileSize),
     width: optimized.width,
     height: optimized.height,
     contentType: uploadRes.contentType,
+    createdAt: metadataRecord.createdAt,
   };
 }
 
@@ -426,10 +446,19 @@ export async function cleanupUnusedR2Asset(
     const idToken = await getAuthenticatedIdToken(true);
     await deleteR2ObjectByKey(objectKey, idToken);
 
-    // Clean up matching media_assets metadata record if known
+    // Best-effort cleanup of matching paired thumbnail if present
     const parts = objectKey.split('/');
     if (parts.length >= 2) {
-      const filePart = parts[parts.length - 1].replace(/\.[^.]+$/, '');
+      const fileName = parts[parts.length - 1];
+      const dotIdx = fileName.lastIndexOf('.');
+      if (dotIdx > 0 && !fileName.includes('_thumb.')) {
+        const dirPath = parts.slice(0, -1).join('/');
+        const thumbCandidate = `${dirPath}/thumbs/${fileName.slice(0, dotIdx)}_thumb${fileName.slice(dotIdx)}`;
+        await deleteR2ObjectByKey(thumbCandidate, idToken).catch(() => {});
+      }
+
+      // Clean up matching media_assets metadata record if known
+      const filePart = fileName.replace(/\.[^.]+$/, '');
       const segments = filePart.split('_');
       if (segments.length >= 2) {
         const ts = segments[segments.length - 2];
@@ -441,6 +470,40 @@ export async function cleanupUnusedR2Asset(
     return true;
   } catch (err: any) {
     console.warn('Non-fatal R2 cleanup notice:', err?.message || err);
+    return false;
+  }
+}
+
+/**
+ * Safely deletes a removed R2 object key (with explicit ownership/staff authorization handled server-side)
+ * and its paired thumbnail, only invoked AFTER Firestore save/delete succeeds.
+ */
+export async function deleteProductR2ObjectAndMeta(params: {
+  objectKey?: string;
+  imageUrl?: string;
+  thumbnailKey?: string;
+  imageId?: string;
+  remainingUrlsInUse?: string[];
+}): Promise<boolean> {
+  const { objectKey, imageUrl, thumbnailKey, imageId, remainingUrlsInUse = [] } = params;
+  if (imageUrl && (isLegacyFirebaseStorageUrl(imageUrl) || remainingUrlsInUse.includes(imageUrl))) {
+    return false;
+  }
+  const resolvedKey = objectKey || extractR2ObjectKeyFromUrl(imageUrl);
+  if (!resolvedKey) return false;
+
+  try {
+    const idToken = await getAuthenticatedIdToken(true);
+    await deleteR2ObjectByKey(resolvedKey, idToken);
+    if (thumbnailKey) {
+      await deleteR2ObjectByKey(thumbnailKey, idToken).catch(() => {});
+    }
+    if (imageId) {
+      await deleteDoc(doc(db, 'media_assets', imageId)).catch(() => {});
+    }
+    return true;
+  } catch (err: any) {
+    console.warn('Deferred R2 cleanup notice:', err?.message || err);
     return false;
   }
 }
@@ -556,8 +619,9 @@ export async function uploadProductImage(
   productId = 'product',
   onProgress?: (percent: number) => void
 ): Promise<UploadAssetResult> {
-  return uploadAssetToR2(file, 'products', `prod_${productId}`, 1200, onProgress, {
-    entityId: productId,
+  const safeId = (productId || 'product').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 64) || 'product';
+  return uploadAssetToR2(file, 'products', `img_${safeId.slice(-12)}`, 1200, onProgress, {
+    entityId: safeId,
     generateThumbnail: true,
   });
 }

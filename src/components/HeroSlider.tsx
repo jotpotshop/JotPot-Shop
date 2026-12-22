@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
+import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 
 export const HeroSlider: React.FC = () => {
-  const { t, setSelectedCategory, setSelectedNeed, setActiveModal, heroBanners } = useShop();
+  const { t, setActiveModal, heroBanners } = useShop();
   const [currentSlide, setCurrentSlide] = useState(0);
   const [imgFailed, setImgFailed] = useState<Record<number, boolean>>({});
 
@@ -80,8 +81,8 @@ export const HeroSlider: React.FC = () => {
             <div className="pt-2 flex flex-wrap items-center gap-3">
               <button
                 onClick={() => {
-                  if (slide.need) setSelectedNeed(slide.need);
-                  if (slide.category) setSelectedCategory(slide.category);
+                  const targetCat = slide.category || 'deals-offers';
+                  navigateTo(buildCategoryUrl(targetCat, { need: slide.need || null }));
                 }}
                 className="bg-[#881337] hover:bg-[#9f1239] text-white font-semibold text-xs sm:text-sm px-6 py-3 min-h-[44px] rounded-xl flex items-center space-x-2 transition-colors cursor-pointer"
               >

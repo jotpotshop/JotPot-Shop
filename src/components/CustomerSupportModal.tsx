@@ -11,17 +11,23 @@ import {
   Lock,
   LogIn,
   ShieldCheck,
+  Headphones,
+  AlertCircle,
+  Clock as ClockIcon,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { HelpCenterFaqCategory } from '../types';
+import { isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
 
 export const CustomerSupportModal: React.FC = () => {
   const {
     activeModal,
     setActiveModal,
     helpCenterSettings,
+    websiteSettings,
     conversations,
     sendCustomerChatMessage,
+    requestHumanHandover,
     user,
     t,
     language,
@@ -63,24 +69,35 @@ export const CustomerSupportModal: React.FC = () => {
 
   if (activeModal !== 'support') return null;
 
-  const rawWhatsapp = (
+  const rawWhatsappInput = (
     helpCenterSettings.contactButtons?.whatsapp?.number ||
-    '01700000000'
-  ).replace(/\D/g, '');
+    websiteSettings.whatsappNumber ||
+    ''
+  ).trim();
+  const hasValidWhatsapp = rawWhatsappInput.length > 0 && isValidCustomerPhone(rawWhatsappInput);
+  const rawWhatsapp = rawWhatsappInput.replace(/\D/g, '');
   const cleanWhatsapp = rawWhatsapp.startsWith('880')
     ? rawWhatsapp
     : rawWhatsapp.startsWith('0')
     ? `88${rawWhatsapp}`
-    : `880${rawWhatsapp}`;
-  const whatsappUrl = `https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent(
-    'হ্যালো JotPotShop! আমি সহায়তা কেন্দ্র থেকে যোগাযোগ করছি।'
-  )}`;
+    : rawWhatsapp
+    ? `880${rawWhatsapp}`
+    : '';
+  const whatsappUrl =
+    hasValidWhatsapp && cleanWhatsapp
+      ? `https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent(
+          'হ্যালো JotPotShop! আমি সহায়তা কেন্দ্র থেকে যোগাযোগ করছি।'
+        )}`
+      : '';
 
-  const phoneCallNumber =
+  const phoneCallNumber = (
     helpCenterSettings.contactButtons?.directCall?.phone ||
     helpCenterSettings.supportPhone ||
-    '01800568768';
-  const cleanPhone = phoneCallNumber.replace(/\D/g, '');
+    websiteSettings.hotline ||
+    ''
+  ).trim();
+  const hasValidPhone = phoneCallNumber.length > 0 && isValidCustomerPhone(phoneCallNumber);
+  const cleanPhone = sanitizePhoneForDialer(phoneCallNumber);
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +108,7 @@ export const CustomerSupportModal: React.FC = () => {
 
     sendCustomerChatMessage(text, 'livechat', {
       name: user.name || 'ওয়েব গ্রাহক',
-      phone: user.phone || '017XXXXXXXX',
+      phone: user.phone || '',
       email: user.email || '',
     });
 
@@ -105,7 +122,7 @@ export const CustomerSupportModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-6 py-4 bg-[#111827] text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -133,7 +150,7 @@ export const CustomerSupportModal: React.FC = () => {
 
         {/* Contact Channels Row */}
         <div className="p-4 sm:p-5 bg-[#faf9f7] border-b border-[#e6e3dd] grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
-          {helpCenterSettings.contactButtons?.directCall?.enabled !== false && (
+          {hasValidPhone && helpCenterSettings.contactButtons?.directCall?.enabled !== false && (
             <a
               href={`tel:${cleanPhone}`}
               className="bg-white p-3.5 rounded-xl border border-[#e6e3dd] hover:border-[#111827] flex items-center gap-3 transition-colors"
@@ -146,13 +163,13 @@ export const CustomerSupportModal: React.FC = () => {
                   {t('সরাসরি কল করুন', 'Direct Call')}
                 </span>
                 <strong className="text-xs text-[#111827] font-mono truncate block">
-                  {helpCenterSettings.supportPhone || '01800-JOTPOT'}
+                  {phoneCallNumber}
                 </strong>
               </div>
             </a>
           )}
 
-          {helpCenterSettings.contactButtons?.whatsapp?.enabled !== false && (
+          {hasValidWhatsapp && helpCenterSettings.contactButtons?.whatsapp?.enabled !== false && (
             <a
               href={whatsappUrl}
               target="_blank"
@@ -274,12 +291,14 @@ export const CustomerSupportModal: React.FC = () => {
           </div>
 
           {/* Right: Live Chat Desk */}
-          <div className="md:col-span-5 flex flex-col h-[340px] bg-[#faf9f7] rounded-xl border border-[#e6e3dd] overflow-hidden">
-            <div className="bg-[#111827] text-white px-4 py-3 flex items-center justify-between text-xs">
-              <span className="font-semibold">
+          <div className="md:col-span-5 flex flex-col min-h-[320px] max-h-[60dvh] md:h-[360px] bg-[#faf9f7] rounded-xl border border-[#e6e3dd] overflow-hidden">
+            <div className="bg-[#111827] text-white px-4 py-3 flex items-center justify-between text-xs shrink-0 gap-2">
+              <span className="font-semibold truncate">
                 {t('লাইভ চ্যাট সাপোর্ট', 'Live Customer Support')}
               </span>
-              <span className="text-[11px] text-emerald-300 font-medium">অনলাইন</span>
+              <span className={`text-[10px] font-medium shrink-0 ${activeConversation?.status === 'waiting' ? 'text-amber-300' : 'text-gray-300'}`}>
+                {activeConversation?.status === 'waiting' ? 'মানব সাপোর্ট অপেক্ষায়' : 'এআই ও সাপোর্ট'}
+              </span>
             </div>
 
             {!user.isLoggedIn ? (
@@ -313,7 +332,7 @@ export const CustomerSupportModal: React.FC = () => {
               </div>
             ) : (
               <>
-                <div className="flex-1 p-3 overflow-y-auto space-y-2.5 text-xs">
+                <div className="flex-1 min-h-0 p-3 overflow-y-auto space-y-2.5 text-xs">
                   <div className="flex justify-start">
                     <div className="max-w-[85%] p-2.5 rounded-xl rounded-bl-none bg-white border border-[#e6e3dd] text-[#111827] leading-relaxed">
                       {isBn
@@ -336,9 +355,15 @@ export const CustomerSupportModal: React.FC = () => {
                             className={`max-w-[85%] p-2.5 rounded-xl leading-relaxed whitespace-pre-line ${
                               isUser
                                 ? 'bg-[#881337] text-white rounded-br-none'
+                                : m.isError
+                                ? 'bg-rose-50 border border-rose-200 text-rose-900 rounded-bl-none'
+                                : m.isHandoverNotice
+                                ? 'bg-amber-50 border border-amber-200 text-amber-950 rounded-bl-none'
                                 : 'bg-white border border-[#e6e3dd] text-[#111827] rounded-bl-none'
                             }`}
                           >
+                            {m.isError && <AlertCircle className="w-3 h-3 inline mr-1 text-rose-600" />}
+                            {m.isHandoverNotice && <ClockIcon className="w-3 h-3 inline mr-1 text-amber-700" />}
                             {m.text}
                           </div>
                           <span className="text-[10px] text-gray-400 px-1 mt-0.5 tabular-nums">
@@ -350,9 +375,22 @@ export const CustomerSupportModal: React.FC = () => {
                   <div ref={messagesEndRef} />
                 </div>
 
+                {activeConversation?.status !== 'waiting' && (
+                  <div className="px-2.5 py-1.5 bg-white border-t border-[#e6e3dd] flex justify-end shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => requestHumanHandover('livechat')}
+                      className="text-[10px] font-semibold text-[#15803d] hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <Headphones className="w-3 h-3" />
+                      <span>মানুষের সাথে কথা বলুন</span>
+                    </button>
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleSendMessage}
-                  className="p-2 bg-white border-t border-[#e6e3dd] flex gap-1.5"
+                  className="p-2 bg-white border-t border-[#e6e3dd] flex gap-1.5 shrink-0"
                 >
                   <input
                     type="text"

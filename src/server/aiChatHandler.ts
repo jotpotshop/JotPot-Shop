@@ -1,16 +1,25 @@
 /**
- * Server-side AI Chat Handler for JotPotShop Live Customer Support
- * Powered by Google Gemini (@google/genai)
- * Model: gemini-4-hydrogen (Verified production conversational Flash model)
+ * Server-side AI Shopping & Order Support Handler for JotPotShop
+ * Powered by Google Gemini (@google/genai) Interactions API (`ai.interactions.create`)
+ * Model: gemini-4-hydrogen (stateless, store: false)
  *
- * All API keys are kept strictly on the server:
- * - process.env.GEMINI_API_KEY / env.GEMINI_API_KEY
- * Never exposed to client-side bundles or public endpoints.
+ * Security & Privacy Invariants:
+ * - GEMINI_API_KEY stays strictly on the server (Cloudflare Worker Secret / server env).
+ * - Never leaks secret Admin coupon codes; checks only a single customer-provided code via exact lookup.
+ * - Order tracking uses strictly the authenticated customer's own orders provided by the verified session.
+ * - AI NEVER auto-adds items or places orders; emits confirmed UI action proposals only.
+ * - Enforces sliding-window per-IP rate limiting, input length caps, and strict CORS allowlist.
  */
 
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
+import {
+  buildStrictCorsHeaders,
+  CouponHandlerEnv,
+  isRateLimited,
+  validateCouponServerSide,
+} from './couponHandler';
 
-export interface AiChatEnv {
+export interface AiChatEnv extends CouponHandlerEnv {
   GEMINI_API_KEY?: string;
   [key: string]: any;
 }
@@ -31,6 +40,21 @@ export interface ProductContextSummary {
   stock: number;
   description?: string;
   image?: string;
+  colors?: string[];
+  sizes?: string[];
+}
+
+export interface CustomerOrderContextSummary {
+  orderId: string;
+  status: string;
+  totalAmount: number;
+  paymentMethod?: string;
+  paymentStatus?: string;
+  trackingNumber?: string;
+  courier?: string;
+  trackingUrl?: string;
+  items?: string[];
+  orderDate?: string;
 }
 
 export interface AiChatRequestPayload {
@@ -38,14 +62,19 @@ export interface AiChatRequestPayload {
   conversationHistory?: ChatMessageContext[];
   customerInfo?: {
     name?: string;
-    phone?: string;
-    email?: string;
+    isAuthenticated?: boolean;
   };
+  customerOrders?: CustomerOrderContextSummary[];
   customerOrder?: {
     orderId?: string;
     status?: string;
     totalAmount?: number;
     items?: string[];
+  };
+  cartSummary?: {
+    itemCount: number;
+    subtotal: number;
+    items?: { name: string; quantity: number; price: number }[];
   };
   productsCatalog?: ProductContextSummary[];
   storeSettings?: {
@@ -53,6 +82,7 @@ export interface AiChatRequestPayload {
     hotline?: string;
     whatsapp?: string;
     deliveryInsideDhakaFee?: number;
+    deliveryChattogramFee?: number;
     deliveryOutsideDhakaFee?: number;
     freeDeliveryThreshold?: number;
     chattogramFreeDeliveryOffer?: boolean;
@@ -60,31 +90,178 @@ export interface AiChatRequestPayload {
   };
 }
 
+export interface AiSuggestedProductPayload {
+  id: string;
+  name: string;
+  nameBn?: string;
+  price: number;
+  originalPrice?: number;
+  image?: string;
+  stock: number;
+  category?: string;
+  colors?: string[];
+  sizes?: string[];
+}
+
 export interface AiChatResponsePayload {
   reply: string;
   transferToHuman?: boolean;
+  aiUnavailable?: boolean;
   suggestedProduct?: {
     id: string;
     name: string;
     price: number;
     image?: string;
   };
+  suggestedProducts?: AiSuggestedProductPayload[];
+  proposedBagAction?: {
+    productId: string;
+    quantity: number;
+    selectedColor?: string;
+    selectedSize?: string;
+  };
+  openBag?: boolean;
+  openCheckout?: boolean;
   error?: string;
+}
+
+const RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: {
+      type: 'string',
+      description: 'Natural, concise, helpful Bangla/English/Banglish reply identifying clearly as AI when relevant.',
+    },
+    transferToHuman: {
+      type: 'boolean',
+      description: 'True only when customer wants a human staff member or issue requires manual support.',
+    },
+    suggestedProductIds: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Up to 3 exact IDs from the provided real product catalog to show as product cards.',
+    },
+    proposedBagAction: {
+      type: 'object',
+      properties: {
+        productId: { type: 'string' },
+        quantity: { type: 'integer' },
+        selectedColor: { type: 'string' },
+        selectedSize: { type: 'string' },
+      },
+      required: ['productId', 'quantity'],
+      description: 'Optional add-to-bag proposal requiring explicit customer button confirmation.',
+    },
+    openBag: {
+      type: 'boolean',
+      description: 'True if customer asks to view/open their shopping bag.',
+    },
+    openCheckout: {
+      type: 'boolean',
+      description: 'True if customer says they want to checkout or complete order now.',
+    },
+  },
+  required: ['reply', 'transferToHuman'],
+};
+
+function getClientIp(request: Request): string {
+  const cfIp = request.headers.get('cf-connecting-ip');
+  if (cfIp) return cfIp.trim();
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0].trim();
+  return 'local-client';
+}
+
+function detectHumanRequest(lowerMsg: string): boolean {
+  const phrases = [
+    'কথা বলব',
+    'কথা বলতে চাই',
+    'মানুষ',
+    'এজেন্ট',
+    'প্রতিনিধি',
+    'স্টাফ',
+    'অ্যাডমিন',
+    'অফিসার',
+    'কল দিন',
+    'সরাসরি কথা',
+    'human',
+    'agent',
+    'representative',
+    'staff',
+    'live agent',
+    'real person',
+    'call me',
+    'support team',
+  ];
+  return phrases.some(p => lowerMsg.includes(p));
+}
+
+function extractCandidateCouponCode(message: string): string | null {
+  const lower = message.toLowerCase();
+  const mentionsCoupon =
+    lower.includes('coupon') ||
+    lower.includes('promo') ||
+    lower.includes('code') ||
+    lower.includes('কুপন') ||
+    lower.includes('কোড') ||
+    lower.includes('ডিসকাউন্ট');
+  if (!mentionsCoupon) return null;
+  const matches = message.match(/\b[A-Za-z][A-Za-z0-9_-]{3,24}\b/g) || [];
+  const ignored = new Set([
+    'coupon',
+    'promo',
+    'code',
+    'discount',
+    'offer',
+    'please',
+    'check',
+    'apply',
+    'have',
+    'give',
+    'need',
+    'want',
+    'valid',
+    'order',
+    'jotpot',
+    'jotpotshop',
+  ]);
+  for (const m of matches) {
+    if (!ignored.has(m.toLowerCase()) && /^[A-Z0-9_-]+$/.test(m)) {
+      return m.toUpperCase();
+    }
+  }
+  return null;
+}
+
+function sanitizeProductCatalog(raw?: ProductContextSummary[]): ProductContextSummary[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(p => p && typeof p.id === 'string' && typeof p.name === 'string')
+    .slice(0, 40)
+    .map(p => ({
+      id: p.id.slice(0, 120),
+      name: p.name.slice(0, 140),
+      nameBn: p.nameBn ? p.nameBn.slice(0, 140) : undefined,
+      category: String(p.category || '').slice(0, 60),
+      subcategory: p.subcategory ? String(p.subcategory).slice(0, 60) : undefined,
+      price: Math.max(0, Number(p.price) || 0),
+      oldPrice: p.oldPrice ? Math.max(0, Number(p.oldPrice) || 0) : undefined,
+      stock: Math.max(0, Math.round(Number(p.stock) || 0)),
+      description: p.description ? String(p.description).slice(0, 180) : undefined,
+      image: p.image ? String(p.image).slice(0, 500) : undefined,
+      colors: Array.isArray(p.colors) ? p.colors.slice(0, 8).map(c => String(c).slice(0, 32)) : undefined,
+      sizes: Array.isArray(p.sizes) ? p.sizes.slice(0, 8).map(s => String(s).slice(0, 24)) : undefined,
+    }));
 }
 
 export async function handleAiChatRequest(
   request: Request,
   env: AiChatEnv = {}
 ): Promise<Response> {
-  const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Content-Type': 'application/json',
-  };
+  const corsHeaders = buildStrictCorsHeaders(request, env);
 
   if (request.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
 
   if (request.method !== 'POST') {
@@ -92,6 +269,18 @@ export async function handleAiChatRequest(
       status: 405,
       headers: corsHeaders,
     });
+  }
+
+  const clientIp = getClientIp(request);
+  if (isRateLimited(`aichat:${clientIp}`, 20, 60_000)) {
+    return new Response(
+      JSON.stringify({
+        reply: 'আপনি খুব দ্রুত অনেকগুলো বার্তা পাঠিয়েছেন। অনুগ্রহ করে ১ মিনিট অপেক্ষা করে আবার চেষ্টা করুন।',
+        transferToHuman: false,
+        error: 'Rate limit exceeded',
+      } satisfies AiChatResponsePayload),
+      { status: 429, headers: corsHeaders }
+    );
   }
 
   const apiKey = (
@@ -110,7 +299,7 @@ export async function handleAiChatRequest(
     });
   }
 
-  const userMessage = (body.message || '').trim().slice(0, 1000);
+  const userMessage = String(body.message || '').trim().slice(0, 1000);
   if (!userMessage) {
     return new Response(JSON.stringify({ error: 'Message cannot be empty' }), {
       status: 400,
@@ -118,34 +307,181 @@ export async function handleAiChatRequest(
     });
   }
 
-  // Check if customer explicitly requested human agent
   const lowerMsg = userMessage.toLowerCase();
-  const asksForHuman =
-    lowerMsg.includes('কথা বলব') ||
-    lowerMsg.includes('মানুষ') ||
-    lowerMsg.includes('এজেন্ট') ||
-    lowerMsg.includes('human') ||
-    lowerMsg.includes('agent') ||
-    lowerMsg.includes('representative') ||
-    lowerMsg.includes('staff') ||
-    lowerMsg.includes('অফিসার') ||
-    lowerMsg.includes('কল দিন') ||
-    lowerMsg.includes('call me');
+  const asksForHuman = detectHumanRequest(lowerMsg);
+  const storeHotline = body.storeSettings?.hotline || '01800-568768';
 
-  // If no Gemini API Key is configured on server, provide graceful helpful fallback
+  // Honest response if GEMINI_API_KEY is not configured on the server
   if (!apiKey) {
-    const fallbackReply = asksForHuman
-      ? 'আপনাকে আমাদের কাস্টমার সাপোর্ট টিমের সাথে সংযুক্ত করা হচ্ছে। অনুগ্রহ করে একটু অপেক্ষা করুন, আমাদের প্রতিনিধি কিছুক্ষণের মধ্যেই আপনার সাথে যোগাযোগ করবেন।'
-      : 'আসসালামু আলাইকুম! JotPotShop এ আপনাকে স্বাগতম। পণ্য বা ডেলিভারি তথ্যের জন্য যেকোনো প্রশ্ন করতে পারেন, অথবা সরাসরি আমাদের হটলাইনে কল করতে পারেন।';
+    if (asksForHuman) {
+      return new Response(
+        JSON.stringify({
+          reply:
+            'আপনাকে আমাদের সাপোর্ট টিমের অপেক্ষমাণ তালিকায় যুক্ত করা হয়েছে। একজন প্রতিনিধি অনলাইনে এলে এই চ্যাটেই উত্তর দেবেন। জরুরি প্রয়োজনে হটলাইনে কল করুন: ' +
+            storeHotline,
+          transferToHuman: true,
+          aiUnavailable: true,
+        } satisfies AiChatResponsePayload),
+        { status: 200, headers: corsHeaders }
+      );
+    }
 
     return new Response(
       JSON.stringify({
-        reply: fallbackReply,
-        transferToHuman: asksForHuman,
-      }),
-      { status: 200, headers: corsHeaders }
+        reply:
+          'এআই সহকারী সেবাটি বর্তমানে সার্ভারে কনফিগার করা নেই। সরাসরি আমাদের প্রতিনিধির সহায়তার জন্য "মানুষের সাথে কথা বলুন" বাটনে ক্লিক করুন অথবা কল করুন: ' +
+          storeHotline,
+        transferToHuman: false,
+        aiUnavailable: true,
+        error: 'GEMINI_API_KEY is not configured on the server',
+      } satisfies AiChatResponsePayload),
+      { status: 503, headers: corsHeaders }
     );
   }
+
+  const productsCatalog = sanitizeProductCatalog(body.productsCatalog);
+
+  // If customer explicitly asks about a single candidate coupon code, validate it server-side WITHOUT exposing any other codes
+  let couponCheckNote =
+    'কুপন নীতি: গোপন কোনো কুপন কোড কখনোই প্রকাশ করবেন না বা বানিয়ে বলবেন না। গ্রাহক চাইলে শপিং ব্যাগ বা চেকআউটে নিজস্ব কুপন কোড ব্যবহার করতে পারবেন।';
+  const candidateCode = extractCandidateCouponCode(userMessage);
+  if (candidateCode) {
+    try {
+      const checkRes = await validateCouponServerSide(
+        {
+          code: candidateCode,
+          subtotal: Math.max(0, Number(body.cartSummary?.subtotal) || 0),
+        },
+        env
+      );
+      if (checkRes.valid && checkRes.coupon) {
+        couponCheckNote += `\nগ্রাহকের দেওয়া কোড "${candidateCode}" যাচাই করা হয়েছে: এটি বৈধ। বর্তমান ব্যাগের সাবটোটাল ৳${body.cartSummary?.subtotal || 0} এর জন্য ছাড় ৳${checkRes.discount}। (অন্য কোনো কোড উল্লেখ করবেন না।)`;
+      } else {
+        couponCheckNote += `\nগ্রাহকের দেওয়া কোড "${candidateCode}" যাচাই করা হয়েছে: বৈধ নয় / প্রযোজ্য নয় — কারণ: ${checkRes.message}। (অন্য কোনো গোপন কোড উল্লেখ করবেন না।)`;
+      }
+    } catch {
+      couponCheckNote += `\nগ্রাহকের দেওয়া কোড "${candidateCode}" এই মুহূর্তে সার্ভারে যাচাই করা যায়নি; চেকআউট পেজে আবার চেষ্টা করতে বলুন।`;
+    }
+  }
+
+  // Real catalog context
+  const catalogSnippet = productsCatalog
+    .map(p => {
+      const title = p.nameBn ? `${p.nameBn} (${p.name})` : p.name;
+      const discountPct =
+        p.oldPrice && p.oldPrice > p.price
+          ? Math.round(((p.oldPrice - p.price) / p.oldPrice) * 100)
+          : 0;
+      const variantParts: string[] = [];
+      if (p.colors?.length) variantParts.push(`রঙ: ${p.colors.join('/')}`);
+      if (p.sizes?.length) variantParts.push(`সাইজ: ${p.sizes.join('/')}`);
+      return `- ID:${p.id} | ${title} | দাম: ৳${p.price}${
+        discountPct > 0 ? ` (আগের দাম ৳${p.oldPrice}, ${discountPct}% ছাড়)` : ''
+      } | ক্যাটাগরি: ${p.category} | স্টক: ${p.stock > 0 ? `${p.stock} পিস` : 'স্টক শেষ'}${
+        variantParts.length ? ` | ${variantParts.join(', ')}` : ''
+      }${p.description ? ` | বিবরণ: ${p.description}` : ''}`;
+    })
+    .join('\n');
+
+  // Store delivery settings
+  const storeInfo = body.storeSettings || {};
+  const deliveryPolicy = `
+- ডেলিভারি চার্জ: ঢাকা সিটিতে ৳${storeInfo.deliveryInsideDhakaFee ?? 60}, চট্টগ্রাম সিটিতে ৳${
+    storeInfo.chattogramFreeDeliveryOffer ? 0 : storeInfo.deliveryChattogramFee ?? 80
+  }, অন্যান্য জেলায় ৳${storeInfo.deliveryOutsideDhakaFee ?? 120}।
+- ফ্রি ডেলিভারি: ৳${storeInfo.freeDeliveryThreshold ?? 1500} বা তার বেশি অর্ডারে ফ্রি ডেলিভারি সুবিধা।
+${
+  storeInfo.chattogramFreeDeliveryOffer
+    ? '- বিশেষ অফার: চট্টগ্রাম সিটির অর্ডারে ডেলিভারি সম্পূর্ণ ফ্রি (৳০)!\n'
+    : ''
+}- পেমেন্ট মাধ্যম: ক্যাশ অন ডেলিভারি (COD), বিকাশ ও নগদ।
+- রিটার্ন/এক্সচেঞ্জ: পণ্য পাওয়ার পর ৭ দিনের মধ্যে সহজ রিটার্ন/এক্সচেঞ্জ সুবিধা।
+- হটলাইন: ${storeHotline} (${storeInfo.businessHours || 'সকাল ৯টা - রাত ১১টা'})।
+`;
+
+  // Strictly isolated customer order context (ONLY authenticated user's own orders sent from client)
+  const customerOrders: CustomerOrderContextSummary[] = Array.isArray(body.customerOrders)
+    ? body.customerOrders.slice(0, 5)
+    : body.customerOrder?.orderId
+    ? [
+        {
+          orderId: body.customerOrder.orderId,
+          status: body.customerOrder.status || 'Pending',
+          totalAmount: Number(body.customerOrder.totalAmount) || 0,
+          items: body.customerOrder.items,
+        },
+      ]
+    : [];
+
+  let orderContext =
+    'গ্রাহকের কোনো অর্ডার তথ্য এই সেশনে যুক্ত নেই। অর্ডার ট্র্যাক করতে গ্রাহককে লগইন করতে অথবা অর্ডার ট্র্যাকিং পেজে (Order ID দিয়ে) দেখতে বলুন।';
+  if (body.customerInfo?.isAuthenticated && customerOrders.length > 0) {
+    orderContext =
+      'লগইনকৃত গ্রাহকের নিজস্ব সাম্প্রতিক অর্ডারসমূহ (শুধুমাত্র এই গ্রাহকের):\n' +
+      customerOrders
+        .map(
+          o =>
+            `- অর্ডার #${o.orderId} | স্ট্যাটাস: ${o.status} | মোট: ৳${o.totalAmount} | পেমেন্ট: ${
+              o.paymentMethod || 'cod'
+            } (${o.paymentStatus || 'Pending'})${
+              o.trackingNumber ? ` | কুরিয়ার: ${o.courier || 'Steadfast'}, ট্র্যাকিং: ${o.trackingNumber}` : ''
+            }`
+        )
+        .join('\n');
+  } else if (!body.customerInfo?.isAuthenticated) {
+    orderContext =
+      'গ্রাহক এখনো লগইন করেননি। ব্যক্তিগত নিরাপত্তা ও গোপনীয়তার জন্য অন্য কারো অর্ডার তথ্য প্রকাশ করবেন না। অর্ডার স্ট্যাটাস জানতে চাইলে অ্যাকাউন্টে লগইন করতে বা উপরের "অর্ডার ট্র্যাক করুন" অপশন ব্যবহার করতে বলুন।';
+  }
+
+  const cartContext = body.cartSummary?.itemCount
+    ? `বর্তমান শপিং ব্যাগ: ${body.cartSummary.itemCount}টি পণ্য, সাবটোটাল ৳${body.cartSummary.subtotal}।`
+    : 'বর্তমান শপিং ব্যাগ খালি।';
+
+  const systemInstruction = `
+আপনি হলেন "JotPotShop" (ঝটপট শপ)-এর এআই শপিং সহকারী (AI Shopping Assistant)।
+পরিচয়: আপনি স্পষ্টভাবে একটি এআই সহকারী — কখনোই নিজেকে মানুষ বা মানব কর্মী হিসেবে পরিচয় দেবেন না।
+
+ভাষা ও আচরণ:
+1. গ্রাহক বাংলা, ইংরেজি বা বাংলিশ যেভাবে লিখবেন, সেই ভাষাতেই স্বাভাবিক, আন্তরিক ও সংক্ষিপ্ত উত্তর দিন।
+2. প্রতি উত্তরে অযথা লম্বা সালাম পুনরাবৃত্তি করবেন না। একসাথে অনেক প্রশ্ন না করে প্রয়োজনে ১টি পরিষ্কার প্রশ্ন করুন।
+3. উত্তর পরিষ্কার ও কাজের রাখুন।
+
+পণ্য ও শপিং ব্যাগ নিয়ম:
+1. শুধু নিচে দেওয়া রিয়েল ক্যাটালগ থেকে পণ্যের নাম, দাম, ছাড়, সাইজ, রঙ ও স্টক বলুন। কখনোই কাল্পনিক পণ্য, মিথ্যা দাম বা ভুয়া স্টক বলবেন না।
+2. কোনো পণ্য রেফার করলে JSON-এর "suggestedProductIds"-এ সঠিক ID দিন (সর্বোচ্চ ৩টি)।
+3. গ্রাহক যদি নির্দিষ্ট কোনো পণ্য "ব্যাগে যোগ করো" / "add to bag" / "নিতে চাই" বলেন এবং পণ্যটি স্টকে থাকে, তবে "proposedBagAction" পূরণ করুন (এটি সরাসরি ব্যাগে যোগ করবে না, গ্রাহকের কনফার্মেশন বাটন দেখাবে)।
+4. কখনোই গ্রাহকের অনুমতি ছাড়া অর্ডার প্লেস বা নিশ্চিত করবেন না। গ্রাহক অর্ডার সম্পন্ন করতে চাইলে "openCheckout": true অথবা ব্যাগ দেখতে চাইলে "openBag": true দিন।
+
+কুপন গোপনীয়তা (অত্যন্ত জরুরি):
+${couponCheckNote}
+
+মানব সাপোর্ট হ্যান্ডওভার:
+গ্রাহক সরাসরি মানুষ/এজেন্ট/স্টাফের সাথে কথা বলতে চাইলে "transferToHuman": true দিন এবং বিনীতভাবে জানান যে তাকে অপেক্ষমাণ সাপোর্ট তালিকায় যুক্ত করা হচ্ছে।
+
+স্টোর ও ডেলিভারি তথ্য:
+${deliveryPolicy}
+
+${cartContext}
+
+অর্ডার ট্র্যাকিং তথ্য:
+${orderContext}
+
+রিয়েল প্রডাক্ট ক্যাটালগ:
+${catalogSnippet || 'বর্তমানে ক্যাটালগে পণ্য লোড হয়নি।'}
+`;
+
+  // Format recent conversation history cleanly for Interactions API input string
+  const historyLines = (body.conversationHistory || [])
+    .slice(-8)
+    .map(h => {
+      const label = h.sender === 'customer' ? 'Customer' : h.sender === 'staff' ? 'Human Staff' : 'AI Assistant';
+      return `${label}: ${String(h.text || '').slice(0, 400)}`;
+    })
+    .join('\n');
+
+  const inputPrompt = historyLines
+    ? `Recent Conversation:\n${historyLines}\n\nLatest Customer Message:\n${userMessage}`
+    : userMessage;
 
   try {
     const ai = new GoogleGenAI({
@@ -157,149 +493,146 @@ export async function handleAiChatRequest(
       },
     });
 
-    // Build compact catalog context from real Firebase products (only top 25 active items to stay lean and fast)
-    const catalogSnippet = (body.productsCatalog || [])
-      .slice(0, 25)
-      .map(p => {
-        const title = p.nameBn ? `${p.nameBn} (${p.name})` : p.name;
-        return `- ID: ${p.id} | ${title} | ৳${p.price}${p.oldPrice ? ` (আগের দাম ৳${p.oldPrice})` : ''} | ক্যাটাগরি: ${p.category} | স্টক: ${p.stock > 0 ? `${p.stock} পিস উপলব্ধ` : 'স্টক শেষ'}`;
-      })
-      .join('\n');
-
-    // Build context about store settings & delivery
-    const storeInfo = body.storeSettings || {};
-    const deliveryPolicy = `
-- ডেলিভারি চার্জ: ঢাকা সিটিতে ৳${storeInfo.deliveryInsideDhakaFee ?? 60}, ঢাকার বাইরে ৳${storeInfo.deliveryOutsideDhakaFee ?? 120}।
-- বিশেষ অফার: ৳${storeInfo.freeDeliveryThreshold ?? 1500} বা তার বেশি অর্ডারে সারা দেশে ডেলিভারি সম্পূর্ণ ফ্রি!
-${storeInfo.chattogramFreeDeliveryOffer ? '- আজকের স্পেশাল অফার: চট্টগ্রামের গ্রাহকদের জন্য ডেলিভারি সম্পূর্ণ ফ্রি (৳০)!\n' : ''}- পেমেন্ট নিয়ম: ক্যাশ অন ডেলিভারি (পণ্য হাতে পেয়ে টাকা দেওয়া), এবং বিকাশ/নগদে পেমেন্ট সুবিধা।
-- রিটার্ন নিয়ম: পণ্য পাওয়ার পর সাইজ বা কোয়ালিটিতে সমস্যা থাকলে ৭ দিনের মধ্যে সহজে রিটার্ন বা এক্সচেঞ্জ করা যায়।
-- সাপোর্ট হটলাইন: ${storeInfo.hotline || '01800-568768'} (সকাল ৯টা - রাত ১১টা)।
-`;
-
-    // Customer order context if present
-    let orderContext = 'গ্রাহকের কোনো সক্রিয় অর্ডার তথ্য সংযুক্ত নেই।';
-    if (body.customerOrder?.orderId) {
-      orderContext = `গ্রাহকের অর্ডার আইডি: ${body.customerOrder.orderId}, বর্তমান স্ট্যাটাস: ${body.customerOrder.status || 'Processing'}, মোট মূল্য: ৳${body.customerOrder.totalAmount || 0}।`;
-    }
-
-    const systemInstruction = `
-আপনি হলেন "JotPotShop" (ঝটপট শপ)-এর বুদ্ধিমান ও আন্তরিক কাস্টমার সাপোর্ট এআই সহকারী।
-আপনার প্রধান দায়িত্ব হলো গ্রাহকদের পণ্যের তথ্য, সাইজ, স্টক, ডেলিভারি নিয়ম ও অর্ডার সংক্রান্ত প্রশ্নের সঠিক ও বিনয়ী উত্তর দেওয়া।
-
-ভাষার নির্দেশনা (Language Rules):
-1. গ্রাহক বাংলায় প্রশ্ন করলে সহজ ও আন্তরিক বাংলা ভাষায় উত্তর দিন। গ্রাহক ইংরেজিতে বা বাংলিশে (Banglish) লিখলে সহজে বুঝে স্বাভাবিকভাবে উত্তর দিন।
-2. কোনো রোবটিক বা অতি-ফর্মাল ভাব আনবেন না। আন্তরিক, বন্ধুসুলভ ও পেশাদার সুরে কথা বলুন।
-3. প্রতি মেসেজে অযথা লম্বা সালাম বা স্বাগত বার্তা পুনরাবৃত্তি করবেন না।
-4. উত্তর যথাসম্ভব সংক্ষিপ্ত ও স্পষ্ট রাখুন। গ্রাহক জানতে চাইলে বিস্তারিত জানান।
-
-পণ্য ও তথ্যের সত্যতা (Real Product Accuracy):
-1. নিচে দেওয়া JotPotShop এর রিয়েল প্রডাক্ট ক্যাটালগ থেকেই পণ্যের নাম, দাম ও স্টক বলুন।
-2. কখনোই মনগড়া কোনো পণ্য, কাল্পনিক ডিসকাউন্ট বা মিথ্যা স্টক বলবেন না।
-3. যদি গ্রাহক এমন কোনো পণ্যের কথা জিজ্ঞেস করেন যা ক্যাটালগে নেই, সুন্দর করে জানান যে এই মুহূর্তে পণ্যটি স্টকে নেই এবং বিকল্প পণ্য সাজেস্ট করুন।
-4. আপনি একটি এআই সহকারী। কোনো অবস্থাতেই নিজেকে মানুষের মতো মিথ্যা পরিচয় দেবেন না।
-
-হ্যান্ডওভার ও সাহায্য (Human Support Transfer):
-1. যদি গ্রাহক কোনো মানুষের সাথে বা সরাসরি প্রতিনিধির সাথে কথা বলতে চান, তখন স্পষ্ট করে জানান যে আপনি তাকে লাইভ সাপোর্ট ডেস্কে ট্রান্সফার করছেন এবং JSON উত্তরে "transferToHuman": true পাঠান।
-2. যদি কোনো পণ্যের ব্যাপারে আলোচনা হয়, উপযুক্ত পণ্যের id ও নাম JSON উত্তরের "suggestedProduct" ফিল্ডে যুক্ত করুন যাতে গ্রাহক ক্লিক করে দেখতে পারেন।
-
-স্টোর ও ডেলিভারি তথ্য:
-${deliveryPolicy}
-
-গ্রাহকের বর্তমান অর্ডার তথ্য:
-${orderContext}
-
-রিয়েল প্রডাক্ট ক্যাটালগ (Current Stock):
-${catalogSnippet || 'বর্তমানে ক্যাটালগে পণ্য উপলব্ধ রয়েছে।'}
-
-সর্বদা নিচের JSON ফরম্যাটে উত্তর দিন:
-{
-  "reply": "আপনার গ্রাহকবান্ধব উত্তর এখানে লিখুন",
-  "transferToHuman": false,
-  "suggestedProductId": "ঐচ্ছিক-যদি-কোনো-পণ্য-রেফার-করেন"
-}
-`;
-
-    // Prepare conversation turns (last 6 messages max for memory without bloated payload)
-    const history = (body.conversationHistory || []).slice(-6).map(h => ({
-      role: h.sender === 'customer' ? 'user' : 'model',
-      parts: [{ text: h.text }],
-    }));
-
-    const response = await ai.models.generateContent({
+    const interaction: any = await ai.interactions.create({
       model: 'gemini-4-hydrogen',
-      contents: [
-        ...history,
-        {
-          role: 'user',
-          parts: [{ text: userMessage }],
-        },
-      ],
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
-        },
+      store: false,
+      system_instruction: systemInstruction,
+      input: inputPrompt,
+      generation_config: {
+        thinking_level: 'low',
+      },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: RESPONSE_SCHEMA,
       },
     });
 
-    const responseText = response.text || '';
-    let parsed: { reply?: string; transferToHuman?: boolean; suggestedProductId?: string } = {};
+    const responseText: string =
+      (interaction?.output_text && String(interaction.output_text)) ||
+      (Array.isArray(interaction?.outputs)
+        ? interaction.outputs
+            .filter((o: any) => o?.type === 'text' && typeof o?.text === 'string')
+            .map((o: any) => o.text)
+            .join('')
+        : '') ||
+      '';
+
+    let parsed: {
+      reply?: string;
+      transferToHuman?: boolean;
+      suggestedProductIds?: string[];
+      proposedBagAction?: {
+        productId?: string;
+        quantity?: number;
+        selectedColor?: string;
+        selectedSize?: string;
+      };
+      openBag?: boolean;
+      openCheckout?: boolean;
+    } = {};
 
     try {
       parsed = JSON.parse(responseText);
     } catch {
-      // If model returned plaintext despite responseMimeType
       parsed = {
         reply: responseText.trim(),
         transferToHuman: asksForHuman,
       };
     }
 
-    let suggestedProduct: AiChatResponsePayload['suggestedProduct'] = undefined;
-    if (parsed.suggestedProductId && body.productsCatalog) {
-      const match = body.productsCatalog.find(p => p.id === parsed.suggestedProductId);
-      if (match) {
-        suggestedProduct = {
-          id: match.id,
-          name: match.nameBn || match.name,
-          price: match.price,
-          image: match.image,
+    // Validate suggested products strictly against real catalog
+    const suggestedProducts: AiSuggestedProductPayload[] = [];
+    if (Array.isArray(parsed.suggestedProductIds)) {
+      const seen = new Set<string>();
+      for (const rawId of parsed.suggestedProductIds.slice(0, 3)) {
+        const id = String(rawId || '').trim();
+        if (!id || seen.has(id)) continue;
+        const match = productsCatalog.find(p => p.id === id);
+        if (match) {
+          seen.add(id);
+          suggestedProducts.push({
+            id: match.id,
+            name: match.name,
+            nameBn: match.nameBn,
+            price: match.price,
+            originalPrice: match.oldPrice,
+            image: match.image,
+            stock: match.stock,
+            category: match.category,
+            colors: match.colors,
+            sizes: match.sizes,
+          });
+        }
+      }
+    }
+
+    // Validate proposedBagAction strictly against real catalog + live stock (never auto-executes)
+    let proposedBagAction: AiChatResponsePayload['proposedBagAction'] = undefined;
+    if (parsed.proposedBagAction?.productId) {
+      const target = productsCatalog.find(p => p.id === parsed.proposedBagAction!.productId);
+      if (target && target.stock > 0) {
+        const requestedQty = Math.max(1, Math.min(target.stock, Math.round(Number(parsed.proposedBagAction.quantity) || 1)));
+        const color =
+          parsed.proposedBagAction.selectedColor &&
+          target.colors?.includes(parsed.proposedBagAction.selectedColor)
+            ? parsed.proposedBagAction.selectedColor
+            : target.colors?.[0];
+        const size =
+          parsed.proposedBagAction.selectedSize &&
+          target.sizes?.includes(parsed.proposedBagAction.selectedSize)
+            ? parsed.proposedBagAction.selectedSize
+            : target.sizes?.[0];
+        proposedBagAction = {
+          productId: target.id,
+          quantity: requestedQty,
+          selectedColor: color,
+          selectedSize: size,
         };
       }
     }
 
     const finalReply =
-      parsed.reply ||
+      (parsed.reply || '').trim() ||
       (asksForHuman
-        ? 'আপনার অনুরোধটি আমাদের সাপোর্ট টিমের কাছে পাঠানো হয়েছে। একজন প্রতিনিধি শীঘ্রই আপনার সাথে যোগ দিচ্ছেন।'
-        : 'ধন্যবাদ আপনার বার্তার জন্য! আমি আপনাকে কীভাবে সাহায্য করতে পারি?');
+        ? 'আপনাকে আমাদের সাপোর্ট টিমের অপেক্ষমাণ তালিকায় যুক্ত করা হচ্ছে। একজন প্রতিনিধি অনলাইনে এলে এখানেই উত্তর দেবেন।'
+        : 'আমি আপনাকে JotPotShop-এর পণ্য, ডেলিভারি বা অর্ডার বিষয়ে কীভাবে সাহায্য করতে পারি?');
+
+    const firstProduct = suggestedProducts[0];
 
     return new Response(
       JSON.stringify({
         reply: finalReply,
         transferToHuman: Boolean(parsed.transferToHuman || asksForHuman),
-        suggestedProduct,
-      }),
+        suggestedProduct: firstProduct
+          ? {
+              id: firstProduct.id,
+              name: firstProduct.nameBn || firstProduct.name,
+              price: firstProduct.price,
+              image: firstProduct.image,
+            }
+          : undefined,
+        suggestedProducts: suggestedProducts.length > 0 ? suggestedProducts : undefined,
+        proposedBagAction,
+        openBag: Boolean(parsed.openBag),
+        openCheckout: Boolean(parsed.openCheckout),
+      } satisfies AiChatResponsePayload),
       { status: 200, headers: corsHeaders }
     );
   } catch (error: any) {
     console.error('Gemini AI Chat Error:', error);
-    // Graceful error recovery: Return truthful fallback to customer with human transfer option
     const isQuota = error?.message?.includes('429') || error?.status === 429;
-    const errorReply = isQuota
-      ? 'আমাদের এআই হেল্পডেস্ক বর্তমানে ব্যস্ত। আপনাকে সরাসরি আমাদের হিউম্যান সাপোর্ট টিমের সাথে কানেক্ট করে দেওয়া হচ্ছে।'
-      : asksForHuman
-      ? 'আপনার অনুরোধটি সরাসরি আমাদের সাপোর্ট টিমের কাছে ফরোয়ার্ড করা হয়েছে। প্রতিনিধি কিছুক্ষণের মধ্যে রিপ্লাই দেবেন।'
-      : 'আসসালামু আলাইকুম! কোনো কারণে মেসেজটি প্রসেস হতে সমস্যা হয়েছে। আপনি সরাসরি আমাদের হটলাইনে (01800-568768) কল করতে পারেন অথবা লাইভ সাপোর্ট এজেন্টের জন্য অপেক্ষা করতে পারেন।';
-
     return new Response(
       JSON.stringify({
-        reply: errorReply,
-        transferToHuman: true,
-        error: error?.message || 'AI service temporary error',
-      }),
-      { status: 200, headers: corsHeaders }
+        reply: isQuota
+          ? 'এআই সহকারী বর্তমানে ব্যস্ত আছে। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন অথবা "মানুষের সাথে কথা বলুন" বাটনে ক্লিক করুন।'
+          : 'দুঃখিত, এই মুহূর্তে এআই সহকারী থেকে উত্তর পাওয়া যায়নি। আপনি পুনরায় চেষ্টা করতে পারেন, সরাসরি মানব সাপোর্টে অনুরোধ পাঠাতে পারেন, অথবা হটলাইনে কল করুন: ' +
+            storeHotline,
+        transferToHuman: asksForHuman,
+        aiUnavailable: true,
+        error: isQuota ? 'AI rate limit reached (429)' : 'AI service temporarily unavailable',
+      } satisfies AiChatResponsePayload),
+      { status: isQuota ? 429 : 502, headers: corsHeaders }
     );
   }
 }

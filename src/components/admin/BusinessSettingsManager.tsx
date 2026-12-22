@@ -82,7 +82,6 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
     isFirebaseConnected,
     refreshFirebaseConnection,
     saveBrandingToRemote,
-    purgeAllDemoData,
     t,
     language,
   } = useShop();
@@ -120,8 +119,6 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
   const [faviconUploading, setFaviconUploading] = useState(false);
   const [avatarUploadProgress, setAvatarUploadProgress] = useState<number | null>(null);
   const [saveToastError, setSaveToastError] = useState<string | null>(null);
-  const [confirmPurgeDemo, setConfirmPurgeDemo] = useState(false);
-  const [purgeFeedback, setPurgeFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [confirmDeleteBannerId, setConfirmDeleteBannerId] = useState<string | number | null>(null);
   const [brandingStatusMessage, setBrandingStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
@@ -655,78 +652,6 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
             </div>
           </div>
 
-          {/* Super Admin Demo Data Purge Card */}
-          {isSuperAdmin && (
-            <div className="bg-[#faf9f7] border border-[#e6e3dd] rounded-2xl p-5 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#881337] text-white flex items-center justify-center shrink-0">
-                    <Trash2 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-[#111827]">
-                      সুপার এডমিন: সিস্টেম ডেমো ডেটা মুছে ফেলা (Purge All Demo Data)
-                    </h4>
-                    <p className="text-xs text-[#4b5563] mt-0.5 leading-[1.6]">
-                      শপের সমস্ত প্রাথমিক ডেমো অর্ডার, ডেমো কাস্টমার ও ডেমো ঠিকানা এক ক্লিকে স্থায়ীভাবে ডিলিট করুন। রিয়েল কাস্টমারের অর্ডারের ক্ষতি হবে না।
-                    </p>
-                  </div>
-                </div>
-
-                {!confirmPurgeDemo ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPurgeFeedback(null);
-                      setConfirmPurgeDemo(true);
-                    }}
-                    className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-bold text-xs px-4 py-2.5 min-h-[40px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors self-start sm:self-auto shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    <span>সকল ডেমো মুছে ফেলুন (Purge Demo)</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = purgeAllDemoData();
-                        setConfirmPurgeDemo(false);
-                        setPurgeFeedback({ type: 'success', text: res.message });
-                      }}
-                      className="bg-[#b91c1c] hover:bg-red-800 text-white font-bold text-xs px-3.5 py-2 min-h-[38px] rounded-xl cursor-pointer transition-colors"
-                    >
-                      নিশ্চিত মুছে ফেলুন
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmPurgeDemo(false)}
-                      className="bg-white hover:bg-gray-100 text-[#111827] border border-[#e6e3dd] font-bold text-xs px-3.5 py-2 min-h-[38px] rounded-xl cursor-pointer transition-colors"
-                    >
-                      বাতিল
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {purgeFeedback && (
-                <div className="p-3 rounded-xl bg-[#f0fdf4] border border-[#bbf7d0] text-[#15803d] text-xs font-bold flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="w-4 h-4 shrink-0" />
-                    <span>{purgeFeedback.text}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setPurgeFeedback(null)}
-                    className="text-[#15803d] hover:text-[#111827] p-1 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* 1. Website Branding & Logo Upload Card */}
           <div className="bg-white rounded-2xl p-6 border border-[#e6e3dd] space-y-6 text-xs">
             {/* Section Header */}
@@ -1243,7 +1168,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                     disabled={!isSuperAdmin}
                     onChange={e => updateWebsiteSettings({ hotline: e.target.value })}
                     className="w-full bg-[#faf9f7] disabled:bg-gray-100 border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-mono tabular-nums"
-                    placeholder="01800-JOTPOT"
+                    placeholder="01XXXXXXXXX"
                   />
                 </div>
 
@@ -1255,7 +1180,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                     disabled={!isSuperAdmin}
                     onChange={e => updateWebsiteSettings({ whatsappNumber: e.target.value })}
                     className="w-full bg-[#faf9f7] disabled:bg-gray-100 border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-mono tabular-nums"
-                    placeholder="+8801700000000"
+                    placeholder="+8801XXXXXXXXX"
                   />
                 </div>
               </div>
@@ -1281,7 +1206,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                     disabled={!isSuperAdmin}
                     onChange={e => updateWebsiteSettings({ officeAddress: e.target.value })}
                     className="w-full bg-[#faf9f7] disabled:bg-gray-100 border border-[#e6e3dd] rounded-xl p-2.5 text-xs"
-                    placeholder="Level 5, Concord Tower, Road 11, Banani, Dhaka-1213"
+                    placeholder="House, Road, Area, District"
                   />
                 </div>
               </div>
@@ -2259,7 +2184,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                   type="text"
                   value={liveChatSettings.whatsappNumber || ''}
                   onChange={e => updateLiveChatSettings({ whatsappNumber: e.target.value })}
-                  placeholder="01712-345678"
+                  placeholder="01XXXXXXXXX"
                   className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-mono tabular-nums"
                 />
               </div>
@@ -2330,7 +2255,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                 type="text"
                 value={liveChatSettings.callHotlineNumber || ''}
                 onChange={e => updateLiveChatSettings({ callHotlineNumber: e.target.value })}
-                placeholder="01812-345678"
+                placeholder="01XXXXXXXXX"
                 className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-mono tabular-nums"
               />
             </div>

@@ -246,7 +246,7 @@ export function sanitizeObjectKey(rawKey: string): {
   }
 
   const segments = normalized.split('/');
-  if (segments.length < 2 || segments.length > 3) {
+  if (segments.length < 2 || segments.length > 4) {
     return { valid: false, key: '', reason: 'Invalid folder depth' };
   }
 
@@ -255,9 +255,18 @@ export function sanitizeObjectKey(rawKey: string): {
     return { valid: false, key: '', reason: 'Storage folder not allowed' };
   }
 
-  // Optional thumbs sub-folder: {folder}/thumbs/{filename}
-  if (segments.length === 3 && segments[1] !== 'thumbs') {
-    return { valid: false, key: '', reason: 'Nested path not allowed' };
+  const isSafeSegment = (seg: string) => /^[a-zA-Z0-9_-]{1,80}$/.test(seg);
+
+  if (segments.length === 3) {
+    // Allow legacy {folder}/thumbs/{filename} OR product-scoped products/{productId}/{filename}
+    if (segments[1] !== 'thumbs' && !(folder === 'products' && isSafeSegment(segments[1]))) {
+      return { valid: false, key: '', reason: 'Nested path not allowed' };
+    }
+  } else if (segments.length === 4) {
+    // Allow product-scoped thumbs: products/{productId}/thumbs/{filename}
+    if (folder !== 'products' || !isSafeSegment(segments[1]) || segments[2] !== 'thumbs') {
+      return { valid: false, key: '', reason: 'Nested path not allowed' };
+    }
   }
 
   const filename = segments[segments.length - 1];
@@ -703,7 +712,8 @@ export async function handleStorageRequest(
     const uniqueSuffix = generateShortUuid();
     const fileId = `${folder}_${timestamp}_${uniqueSuffix}`;
     const fileName = `${prefix}_${timestamp}_${uniqueSuffix}.${ext}`;
-    const objectKey = `${folder}/${fileName}`;
+    const isProductScoped = folder === 'products' && entityId && entityId !== 'general' && /^[a-zA-Z0-9_-]{1,80}$/.test(entityId);
+    const objectKey = isProductScoped ? `products/${entityId}/${fileName}` : `${folder}/${fileName}`;
     const contentType = MIME_BY_EXT[ext] || 'application/octet-stream';
     const createdAt = new Date().toISOString();
 
@@ -727,7 +737,7 @@ export async function handleStorageRequest(
       },
     });
 
-    // Optional paired thumbnail stored cleanly under {folder}/thumbs/
+    // Optional paired thumbnail stored cleanly under {folder}/thumbs/ (or products/{productId}/thumbs/)
     let thumbnailKey: string | undefined;
     let thumbnailUrl: string | undefined;
     const thumbEntry = formData.get('thumbnail');
@@ -739,7 +749,9 @@ export async function handleStorageRequest(
           const thumbBuf = await thumbFile.arrayBuffer();
           const thumbCheck = verifyFileMagicBytes(new Uint8Array(thumbBuf), thumbExt);
           if (thumbCheck.valid) {
-            thumbnailKey = `${folder}/thumbs/${prefix}_${timestamp}_${uniqueSuffix}_thumb.${thumbExt}`;
+            thumbnailKey = isProductScoped
+              ? `products/${entityId}/thumbs/${prefix}_${timestamp}_${uniqueSuffix}_thumb.${thumbExt}`
+              : `${folder}/thumbs/${prefix}_${timestamp}_${uniqueSuffix}_thumb.${thumbExt}`;
             await env.R2.put(thumbnailKey, thumbBuf, {
               httpMetadata: {
                 contentType: MIME_BY_EXT[thumbExt],

@@ -50,6 +50,18 @@ service cloud.firestore {
       );
     }
 
+    function isSuperAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email in [
+          'mdmahmudulhashan0@gmail.com',
+          'jotpotshop.official@gmail.com'
+        ] ||
+        (exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.isActive != false &&
+         get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'SUPER_ADMIN')
+      );
+    }
+
     function hasNoPasswordFields(data) {
       return !('password' in data) && !('plainPassword' in data);
     }
@@ -61,7 +73,6 @@ service cloud.firestore {
         'hero_banners',
         'products_catalog',
         'bundles',
-        'coupons',
         'return_policy',
         'seo',
         'livechat',
@@ -170,14 +181,36 @@ service cloud.firestore {
         (isAuthenticated() && incoming().customerUid == request.auth.uid && incoming().status == 'Pending') ||
         (!isAuthenticated() && (!('customerUid' in incoming()) || incoming().customerUid == '') && incoming().status == 'Pending')
       );
-      allow update: if isValidId(orderId) && isStaffOrAdmin() && hasNoPasswordFields(incoming());
-      allow delete: if isValidId(orderId) && isStaffOrAdmin();
+      allow update: if isValidId(orderId) && isStaffOrAdmin() && hasNoPasswordFields(incoming()) && (
+        isSuperAdmin() ||
+        !incoming().diff(existing()).affectedKeys().hasAny([
+          'isDeleted',
+          'deletedAt',
+          'deletedBy',
+          'deletedByUid',
+          'deletedByEmail',
+          'deleteReason'
+        ])
+      );
+      allow delete: if isValidId(orderId) && isSuperAdmin();
     }
 
-    // Promo Coupons
+    // Immutable Order Audit Trail (Super Admin reads; staff writes status/note events; never edited/deleted)
+    match /order_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId) && isStaffOrAdmin() && hasNoPasswordFields(incoming()) &&
+        incoming().orderId is string && incoming().orderId.size() > 0 && incoming().orderId.size() <= 128 &&
+        incoming().action is string && incoming().action in ['status_change', 'soft_delete', 'restore', 'permanent_delete', 'note_updated', 'bulk_soft_delete'] &&
+        incoming().actorName is string && incoming().actorName.size() <= 150 &&
+        (isSuperAdmin() || !(incoming().action in ['soft_delete', 'restore', 'permanent_delete', 'bulk_soft_delete']));
+      allow update, delete: if false;
+    }
+
+    // Private Promo Coupons (exact single-code lookup only; listing locked strictly to Staff/Admin)
     match /coupons/{couponId} {
       allow get: if isValidId(couponId);
-      allow list: if true;
+      allow list: if isStaffOrAdmin();
       allow write: if isValidId(couponId) && isStaffOrAdmin();
     }
 

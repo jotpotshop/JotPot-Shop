@@ -22,7 +22,7 @@ export const InvoiceModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:p-0 print:bg-white">
-      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[95vh] print:max-h-none print:shadow-none print:border-none">
+      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[95dvh] print:max-h-none print:shadow-none print:border-none">
         {/* Top actions */}
         <div className="px-6 py-3.5 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7] print:hidden">
           <span className="text-xs font-semibold text-gray-600">

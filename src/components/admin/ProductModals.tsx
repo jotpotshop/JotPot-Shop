@@ -19,12 +19,67 @@ import {
   RefreshCw,
   AlertCircle,
   FileText,
+  Plus,
 } from 'lucide-react';
-import { Product, NeedTag } from '../../types';
+import { Product, NeedTag, ProductImageMeta } from '../../types';
 import { OCCASIONS_LIST, detectProductOccasions } from '../../data/occasionsData';
-import { uploadProductImage, cleanupUnusedR2Asset } from '../../lib/r2Storage';
+import { deleteProductR2ObjectAndMeta, extractR2ObjectKeyFromUrl } from '../../lib/r2Storage';
 import { useShop } from '../../context/ShopContext';
 import { RichTextEditor } from './RichTextEditor';
+import { ProductGalleryManager } from './ProductGalleryManager';
+
+function buildInitialGalleryFromProduct(product: Product): ProductImageMeta[] {
+  if (Array.isArray(product.productImages) && product.productImages.length > 0) {
+    return product.productImages
+      .slice()
+      .sort((a, b) => a.displayOrder - b.displayOrder)
+      .slice(0, 10)
+      .map((m, idx) => ({
+        ...m,
+        productId: m.productId || product.id,
+        displayOrder: idx,
+        isPrimary: idx === Math.max(0, product.productImages!.findIndex(x => x.isPrimary)),
+      }));
+  }
+  const urls = Array.isArray(product.images)
+    ? Array.from(new Set(product.images.filter(u => typeof u === 'string' && u.trim().length > 0)))
+    : [];
+  return urls.slice(0, 10).map((url, idx) => ({
+    productId: product.id,
+    imageId: `legacy_${product.id}_${idx}`,
+    objectKey: extractR2ObjectKeyFromUrl(url) || '',
+    imageUrl: url.trim(),
+    displayOrder: idx,
+    isPrimary: idx === 0,
+    uploadedAt: new Date().toISOString(),
+  }));
+}
+
+function buildSyncedProductImagesPayload(gallery: ProductImageMeta[]): {
+  images: string[];
+  productImages: ProductImageMeta[];
+} {
+  const ordered = gallery.slice(0, 10).map((m, idx) => ({
+    ...m,
+    displayOrder: idx,
+    isPrimary: m.isPrimary,
+  }));
+  const primaryIdx = ordered.findIndex(m => m.isPrimary);
+  const effectivePrimary = primaryIdx >= 0 ? primaryIdx : 0;
+  const sorted =
+    ordered.length > 0
+      ? [
+          { ...ordered[effectivePrimary], displayOrder: 0, isPrimary: true },
+          ...ordered
+            .filter((_, i) => i !== effectivePrimary)
+            .map((item, i) => ({ ...item, displayOrder: i + 1, isPrimary: false })),
+        ]
+      : [];
+  return {
+    images: sorted.map(m => m.imageUrl),
+    productImages: sorted,
+  };
+}
 
 // -------------------------------------------------------------
 // 1. PRODUCT ADD MODAL (Complete, Robust & Persistent)
@@ -53,24 +108,28 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
   const [lowStockThreshold, setLowStockThreshold] = useState<number>(5);
   const [colors, setColors] = useState('');
   const [sizes, setSizes] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
+  const [draftProductId, setDraftProductId] = useState(() => `jps-prod-${Date.now()}`);
+  const [galleryImages, setGalleryImages] = useState<ProductImageMeta[]>([]);
+  const [sessionUploadedRef, setSessionUploadedRef] = useState<ProductImageMeta[]>([]);
   const [description, setDescription] = useState(
-    '<h2>Product Overview</h2><p>Premium crafted product designed for comfort, longevity, and everyday elegance. High-grade stitching and durable materials ensure supreme satisfaction.</p><h3>Key Highlights</h3><ul><li>Finest selected materials</li><li>Comfortable fit and breathable construction</li><li>Easy to wash and maintain</li></ul>'
+    '<h2>Product Overview</h2><p>Premium crafted product designed for comfort, longevity, and everyday elegance.</p>'
   );
   const [descriptionBn, setDescriptionBn] = useState(
-    '<h2>পণ্যের মূল বৈশিষ্ট্য</h2><p>১০০% প্রিমিয়াম সুতি ও আরামদায়ক টেক্সচার দিয়ে তৈরি। দৈনন্দিন অফিস, ক্যাজুয়াল কিংবা বিশেষ অনুষ্ঠানে পরার জন্য উপযুক্ত। সহজে ধোয়া যায় এবং দীর্ঘস্থায়ী রং গ্যারান্টি।</p><h3>কেন এটি কিনবেন?</h3><ul><li>উন্নত ফিনিশিং ও নিখুঁত সেলাই</li><li>সারাদিনের সর্বোচ্চ আরাম ও স্বস্তি</li><li>প্রি-ওয়াশড থাকায় ধোয়ার পর সংকুচিত হবে না</li></ul>'
+    '<h2>পণ্যের মূল বৈশিষ্ট্য</h2><p>মানসম্মত উপাদানে তৈরি আরামদায়ক ও টেকসই পণ্য।</p>'
   );
   const [descLangTab, setDescLangTab] = useState<'bn' | 'en'>('bn');
   const { categories: storeCategories } = useShop();
   const [isFlashSale, setIsFlashSale] = useState(false);
-  const [isBestSeller, setIsBestSeller] = useState(true);
+  const [isBestSeller, setIsBestSeller] = useState(false);
   const [isTrending, setIsTrending] = useState(false);
   const [isPublished, setIsPublished] = useState(true);
   const [needTags, setNeedTags] = useState<NeedTag[]>([]);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [variantStocks, setVariantStocks] = useState<Record<string, number>>({});
+  const [specRows, setSpecRows] = useState<{ key: string; value: string }[]>([]);
+  const [deliveryDaysBn, setDeliveryDaysBn] = useState('ঢাকা সিটিতে ২৪-৪৮ ঘণ্টা, ঢাকার বাইরে ৩-৫ দিন');
+  const [returnPolicyBn, setReturnPolicyBn] = useState('৭ দিনের সহজ রিটার্ন পলিসি');
+  const [warrantyBn, setWarrantyBn] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
@@ -78,43 +137,33 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
   // Reset form when reopened
   useEffect(() => {
     if (isOpen) {
+      setDraftProductId(`jps-prod-${Date.now()}`);
       setSku(`JPS-${Math.floor(100000 + Math.random() * 900000)}`);
+      setGalleryImages([]);
+      setSessionUploadedRef([]);
+      setSpecRows([]);
       setIsPublished(true);
+      setIsUploading(false);
       setSaveError(null);
-      setUploadError(null);
-      setUploadProgress(null);
       setValidationErrors({});
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const previousUrl = imageUrl;
-      setIsUploading(true);
-      setUploadProgress(5);
-      setUploadError(null);
-      try {
-        const uploadResult = await uploadProductImage(
-          file,
-          `${Date.now()}`,
-          pct => setUploadProgress(pct)
-        );
-        setImageUrl(uploadResult.downloadUrl);
-        if (previousUrl && previousUrl !== uploadResult.downloadUrl) {
-          cleanupUnusedR2Asset(previousUrl, [uploadResult.downloadUrl]).catch(() => {});
-        }
-      } catch (err: any) {
-        setUploadError(
-          err?.message || 'Cloudflare R2-তে ছবি আপলোড ব্যর্থ হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
-        );
-      } finally {
-        setIsUploading(false);
-        setUploadProgress(null);
-      }
+  const handleCancelAndCleanup = () => {
+    if (sessionUploadedRef.length > 0) {
+      sessionUploadedRef.forEach(meta => {
+        deleteProductR2ObjectAndMeta({
+          objectKey: meta.objectKey,
+          imageUrl: meta.imageUrl,
+          thumbnailKey: meta.thumbnailKey,
+          imageId: meta.imageId,
+        }).catch(() => {});
+      });
     }
+    setSessionUploadedRef([]);
+    onClose();
   };
 
   const handleGenerateSku = () => {
@@ -135,7 +184,7 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
     if (isNaN(numPrice) || numPrice <= 0) errors.price = 'সঠিক বিক্রয় মূল্য (> 0) প্রদান করুন';
     const numStock = Number(stock);
     if (isNaN(numStock) || numStock < 0) errors.stock = 'সঠিক স্টক পরিমাণ (>= 0) লিখুন';
-    if (!imageUrl.trim()) errors.imageUrl = 'পণ্যের ছবি আপলোড করা বা লিংক দেওয়া বাধ্যতামূলক';
+    if (galleryImages.length === 0) errors.imageUrl = 'পণ্যের অন্তত ১টি ছবি আপলোড করা বা লিংক দেওয়া বাধ্যতামূলক';
 
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
@@ -152,19 +201,26 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
         : 0;
 
     const catObj = storeCategories.find(c => c.id === category);
+    const syncedGallery = buildSyncedProductImagesPayload(galleryImages);
+    const specifications: Record<string, string> = {};
+    specRows.forEach(r => {
+      if (r.key.trim() && r.value.trim()) {
+        specifications[r.key.trim()] = r.value.trim();
+      }
+    });
 
     const newProd: Product = {
-      id: `jps-prod-${Date.now()}`,
+      id: draftProductId,
       name: name.trim(),
       nameBn: nameBn.trim(),
       category,
-      categoryBn: catObj?.nameBn || 'ফ্যাশন',
-      subcategory: subcategory.trim() || 'General',
-      subcategoryBn: subcategory.trim() || 'সাধারণ',
-      brand: brand.trim() || 'JotPot Brand',
-      sku: sku.trim() || `JPS-${Date.now().toString().slice(-6)}`,
+      categoryBn: catObj?.nameBn || category,
+      subcategory: subcategory.trim() || '',
+      subcategoryBn: subcategory.trim() || '',
+      brand: brand.trim() || '',
+      sku: sku.trim() || '',
       price: numPrice,
-      oldPrice: numOldPrice || undefined,
+      oldPrice: numOldPrice > numPrice ? numOldPrice : undefined,
       discountPercent: discountP || undefined,
       costPrice: Number(costPrice) || 0,
       stock: numStock,
@@ -178,23 +234,20 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
         .split(',')
         .map(s => s.trim())
         .filter(Boolean),
-      images: [imageUrl.trim()],
-      description: description.trim() || name.trim(),
-      descriptionBn: descriptionBn.trim() || nameBn.trim(),
-      specifications: {
-        'ম্যাটেরিয়াল': '১০০% প্রিমিয়াম কোয়ালিটি',
-        'উৎস': 'বাংলাদেশ (Bangladesh)',
-        'স্ট্যান্ডার্ড': 'A+ গ্রেড স্ট্যান্ডার্ড',
-      },
-      warranty: '7 Days Replacement',
-      warrantyBn: '৭ দিনের রিপ্লেসমেন্ট গ্যারান্টি',
-      returnPolicy: '7 Days Easy Return',
-      returnPolicyBn: '৭ দিনের সহজ রিটার্ন পলিসি',
-      deliveryDays: 'Inside Dhaka 24-48 hrs, Outside 3-5 days',
-      deliveryDaysBn: 'ঢাকা সিটিতে ২৪-৪৮ ঘণ্টা, ঢাকার বাইরে ৩-৫ দিন',
+      images: syncedGallery.images,
+      productImages: syncedGallery.productImages,
+      description: description.trim(),
+      descriptionBn: descriptionBn.trim(),
+      specifications,
+      warranty: warrantyBn.trim(),
+      warrantyBn: warrantyBn.trim(),
+      returnPolicy: returnPolicyBn.trim(),
+      returnPolicyBn: returnPolicyBn.trim(),
+      deliveryDays: deliveryDaysBn.trim(),
+      deliveryDaysBn: deliveryDaysBn.trim(),
       tags: [category, subcategory.toLowerCase(), brand.toLowerCase()].filter(Boolean),
-      rating: 5.0,
-      reviewsCount: 1,
+      rating: 0,
+      reviewsCount: 0,
       isFlashSale,
       isBestSeller,
       isTrending,
@@ -209,6 +262,19 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
     try {
       const result = await onSave(newProd);
       if (result.success) {
+        // Delete any images uploaded during this session that were removed from gallery before saving
+        const keptUrls = new Set(syncedGallery.images);
+        sessionUploadedRef
+          .filter(m => !keptUrls.has(m.imageUrl))
+          .forEach(m => {
+            deleteProductR2ObjectAndMeta({
+              objectKey: m.objectKey,
+              imageUrl: m.imageUrl,
+              thumbnailKey: m.thumbnailKey,
+              imageId: m.imageId,
+            }).catch(() => {});
+          });
+        setSessionUploadedRef([]);
         onClose();
       } else {
         setSaveError(result.error || 'Firebase-এ পণ্য সংরক্ষণ করতে সমস্যা হয়েছে।');
@@ -239,7 +305,7 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleCancelAndCleanup}
             className="p-1.5 text-[#9ca3af] hover:text-white rounded-xl hover:bg-white/10 cursor-pointer transition-colors"
             aria-label="বন্ধ করুন"
           >
@@ -432,91 +498,99 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
             </div>
           </div>
 
-          {/* Image Upload & Preview */}
-          <div className="space-y-2 pt-1 border-t border-gray-100">
-            <div className="flex items-center justify-between">
-              <label className="block font-bold text-gray-800">
-                পণ্যের ছবি নির্বাচন (Image Upload) *
-              </label>
-              <span className="text-[11px] text-gray-400">
-                সরাসরি ডিভাইস থেকে আপলোড (স্বয়ংক্রিয় অপ্টিমাইজড)
-              </span>
+          {/* Multi-Image Product Gallery (Max 10 Images -> Cloudflare R2) */}
+          <ProductGalleryManager
+            productId={draftProductId}
+            images={galleryImages}
+            onChange={next => {
+              setGalleryImages(next);
+              if (next.length > 0 && validationErrors.imageUrl) {
+                setValidationErrors(prev => ({ ...prev, imageUrl: '' }));
+              }
+            }}
+            onUploadingChange={setIsUploading}
+            onTrackSessionUpload={meta => setSessionUploadedRef(prev => [...prev, meta])}
+            validationError={validationErrors.imageUrl}
+          />
+
+          {/* Delivery, Return, Warranty & Specifications */}
+          <div className="space-y-2.5 pt-2 border-t border-gray-100">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">ডেলিভারি সময়</label>
+                <input
+                  type="text"
+                  value={deliveryDaysBn}
+                  onChange={e => setDeliveryDaysBn(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
+                  placeholder="যেমন: ২৪-৪৮ ঘণ্টা"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">রিটার্ন পলিসি</label>
+                <input
+                  type="text"
+                  value={returnPolicyBn}
+                  onChange={e => setReturnPolicyBn(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
+                  placeholder="যেমন: ৭ দিনের সহজ রিটার্ন"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">ওয়ারেন্টি (ঐচ্ছিক)</label>
+                <input
+                  type="text"
+                  value={warrantyBn}
+                  onChange={e => setWarrantyBn(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
+                  placeholder="না থাকলে খালি রাখুন"
+                />
+              </div>
             </div>
 
-            {uploadError && (
-              <p className="text-[#991b1b] text-xs font-medium bg-[#fef2f2] p-2.5 rounded-xl border border-[#fecaca] flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{uploadError}</span>
-              </p>
-            )}
-
-            <div className="flex flex-col sm:flex-row items-center gap-3">
-              {imageUrl && (
-                <div className="relative group shrink-0">
-                  <img
-                    src={imageUrl}
-                    alt="Product preview"
-                    referrerPolicy="no-referrer"
-                    className="w-20 h-20 object-cover rounded-xl border border-[#e6e3dd] bg-[#faf9f7]"
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-gray-800">স্পেসিফিকেশন (ঐচ্ছিক)</label>
+                <button
+                  type="button"
+                  onClick={() => setSpecRows(prev => [...prev, { key: '', value: '' }])}
+                  className="text-[11px] text-[#881337] font-semibold flex items-center gap-1 hover:underline cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>সারি যোগ করুন</span>
+                </button>
+              </div>
+              {specRows.map((row, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={row.key}
+                    onChange={e =>
+                      setSpecRows(prev => prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)))
+                    }
+                    placeholder="যেমন: ম্যাটেরিয়াল"
+                    className="w-2/5 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={row.value}
+                    onChange={e =>
+                      setSpecRows(prev => prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))
+                    }
+                    placeholder="যেমন: ১০০% কটন"
+                    className="flex-1 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs"
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      cleanupUnusedR2Asset(imageUrl, []).catch(() => {});
-                      setImageUrl('');
-                    }}
-                    className="absolute -top-1.5 -right-1.5 bg-[#881337] text-white rounded-full p-1 shadow-sm hover:bg-[#6d0f2c] cursor-pointer"
-                    title="ছবি মুছুন"
+                    onClick={() => setSpecRows(prev => prev.filter((_, i) => i !== idx))}
+                    className="p-1.5 text-gray-400 hover:text-rose-700 cursor-pointer"
+                    aria-label="মুছুন"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              )}
-
-              <div className="flex-1 w-full space-y-2">
-                <label className="border border-dashed border-[#d1d5db] hover:border-[#881337] hover:bg-[#faf9f7] rounded-xl p-3 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                  <div className="flex items-center gap-2">
-                    <Upload className="w-4 h-4 text-[#6b7280]" />
-                    <span className="text-xs font-semibold text-[#374151]">
-                      {isUploading
-                        ? `ছবি আপলোড হচ্ছে (${uploadProgress ?? 0}%)...`
-                        : 'ডিভাইস থেকে পণ্যের ছবি আপলোড করুন'}
-                    </span>
-                  </div>
-                  {isUploading && uploadProgress !== null && (
-                    <div className="w-full max-w-xs h-1.5 bg-[#e6e3dd] rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#881337] transition-all duration-150"
-                        style={{ width: `${uploadProgress}%` }}
-                      />
-                    </div>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    disabled={isUploading}
-                    onChange={handleImageFileChange}
-                  />
-                </label>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={imageUrl}
-                    onChange={e => {
-                      setImageUrl(e.target.value);
-                      if (validationErrors.imageUrl) setValidationErrors(prev => ({ ...prev, imageUrl: '' }));
-                    }}
-                    placeholder="অথবা সরাসরি ওয়েব ইমেজ লিংক দিন (https://...)"
-                    className="w-full bg-[#faf9f7] border border-[#e6e3dd] focus:border-[#881337] focus:bg-white rounded-xl px-3 py-2 text-xs font-mono focus:outline-hidden"
-                  />
-                </div>
-              </div>
+              ))}
             </div>
-            {validationErrors.imageUrl && (
-              <p className="text-[#991b1b] text-xs font-semibold">{validationErrors.imageUrl}</p>
-            )}
           </div>
 
           {/* DETAILED RICH-TEXT PRODUCT DESCRIPTION */}
@@ -753,7 +827,7 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
             <button
               type="button"
               disabled={isSaving}
-              onClick={onClose}
+              onClick={handleCancelAndCleanup}
               className="min-h-[40px] px-4 py-2 rounded-xl border border-[#e6e3dd] text-[#374151] font-semibold hover:bg-[#faf9f7] cursor-pointer transition-colors"
             >
               বাতিল করুন
@@ -812,7 +886,12 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
   const [lowStockThreshold, setLowStockThreshold] = useState(5);
   const [colors, setColors] = useState('');
   const [sizes, setSizes] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
+  const [galleryImages, setGalleryImages] = useState<ProductImageMeta[]>([]);
+  const [sessionUploadedRef, setSessionUploadedRef] = useState<ProductImageMeta[]>([]);
+  const [specRows, setSpecRows] = useState<{ key: string; value: string }[]>([]);
+  const [deliveryDaysBn, setDeliveryDaysBn] = useState('');
+  const [returnPolicyBn, setReturnPolicyBn] = useState('');
+  const [warrantyBn, setWarrantyBn] = useState('');
   const [description, setDescription] = useState('');
   const [descriptionBn, setDescriptionBn] = useState('');
   const [descLangTab, setDescLangTab] = useState<'bn' | 'en'>('bn');
@@ -822,8 +901,6 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
   const [isPublished, setIsPublished] = useState(true);
   const [needTags, setNeedTags] = useState<NeedTag[]>([]);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [variantStocks, setVariantStocks] = useState<Record<string, number>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -834,7 +911,7 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
       setNameBn(product.nameBn || '');
       setCategory(product.category || 'men-fashion');
       setSubcategory(product.subcategory || '');
-      setBrand(product.brand || 'JotPot Brand');
+      setBrand(product.brand || '');
       setSku(product.sku || '');
       setPrice(product.price || 0);
       setOldPrice(product.oldPrice || 0);
@@ -844,7 +921,16 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
       setLowStockThreshold(product.lowStockThreshold || 5);
       setColors(product.colors ? product.colors.join(', ') : '');
       setSizes(product.sizes ? product.sizes.join(', ') : '');
-      setImageUrl(product.images?.[0] || '');
+      setGalleryImages(buildInitialGalleryFromProduct(product));
+      setSessionUploadedRef([]);
+      setSpecRows(
+        product.specifications && typeof product.specifications === 'object'
+          ? Object.entries(product.specifications).map(([key, value]) => ({ key, value }))
+          : []
+      );
+      setDeliveryDaysBn(product.deliveryDaysBn || product.deliveryDays || '');
+      setReturnPolicyBn(product.returnPolicyBn || product.returnPolicy || '');
+      setWarrantyBn(product.warrantyBn || product.warranty || '');
       setDescription(product.description || '');
       setDescriptionBn(product.descriptionBn || '');
       setIsFlashSale(Boolean(product.isFlashSale));
@@ -857,39 +943,29 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
           : detectProductOccasions(product)
       );
       setSaveError(null);
-      setUploadError(null);
-      setUploadProgress(null);
+      setIsUploading(false);
     }
   }, [product]);
 
   if (!isOpen || !product) return null;
 
-  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const previousUrl = imageUrl;
-      setIsUploading(true);
-      setUploadProgress(5);
-      setUploadError(null);
-      try {
-        const uploadResult = await uploadProductImage(
-          file,
-          product.id,
-          pct => setUploadProgress(pct)
-        );
-        setImageUrl(uploadResult.downloadUrl);
-        if (previousUrl && previousUrl !== uploadResult.downloadUrl) {
-          cleanupUnusedR2Asset(previousUrl, [uploadResult.downloadUrl]).catch(() => {});
-        }
-      } catch (err: any) {
-        setUploadError(
-          err?.message || 'Cloudflare R2-তে ছবি আপলোড ব্যর্থ হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
-        );
-      } finally {
-        setIsUploading(false);
-        setUploadProgress(null);
-      }
+  const handleCancelAndCleanup = () => {
+    // Only remove NEW images uploaded during this unsaved edit session; NEVER touch saved images
+    if (sessionUploadedRef.length > 0) {
+      const savedUrls = new Set(product.images || []);
+      sessionUploadedRef
+        .filter(m => !savedUrls.has(m.imageUrl))
+        .forEach(meta => {
+          deleteProductR2ObjectAndMeta({
+            objectKey: meta.objectKey,
+            imageUrl: meta.imageUrl,
+            thumbnailKey: meta.thumbnailKey,
+            imageId: meta.imageId,
+          }).catch(() => {});
+        });
     }
+    setSessionUploadedRef([]);
+    onClose();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -905,20 +981,27 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
         : 0;
 
     const catObj = storeCategories.find(c => c.id === category);
+    const syncedGallery = buildSyncedProductImagesPayload(galleryImages);
+    const specifications: Record<string, string> = {};
+    specRows.forEach(r => {
+      if (r.key.trim() && r.value.trim()) {
+        specifications[r.key.trim()] = r.value.trim();
+      }
+    });
 
     const updatedProduct: Product = {
       ...product,
       name: name.trim(),
       nameBn: nameBn.trim() || name.trim(),
       category,
-      categoryBn: catObj?.nameBn || product.categoryBn || 'ফ্যাশন',
-      subcategory: subcategory.trim() || product.subcategory,
-      subcategoryBn: subcategory.trim() || product.subcategoryBn,
-      brand: brand.trim() || product.brand,
-      sku: sku.trim() || product.sku,
+      categoryBn: catObj?.nameBn || product.categoryBn || category,
+      subcategory: subcategory.trim(),
+      subcategoryBn: subcategory.trim(),
+      brand: brand.trim(),
+      sku: sku.trim(),
       price: Number(price),
-      oldPrice: Number(oldPrice),
-      discountPercent: discountP,
+      oldPrice: Number(oldPrice) > Number(price) ? Number(oldPrice) : undefined,
+      discountPercent: discountP || undefined,
       costPrice: Number(costPrice),
       stock: Number(stock),
       variantStocks: Object.keys(variantStocks).length > 0 ? variantStocks : product.variantStocks,
@@ -931,7 +1014,15 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
         .split(',')
         .map(s => s.trim())
         .filter(Boolean),
-      images: imageUrl ? [imageUrl, ...(product.images?.slice(1) || [])] : product.images,
+      images: syncedGallery.images,
+      productImages: syncedGallery.productImages,
+      specifications,
+      deliveryDaysBn: deliveryDaysBn.trim(),
+      deliveryDays: product.deliveryDays || deliveryDaysBn.trim(),
+      returnPolicyBn: returnPolicyBn.trim(),
+      returnPolicy: product.returnPolicy || returnPolicyBn.trim(),
+      warrantyBn: warrantyBn.trim(),
+      warranty: product.warranty || warrantyBn.trim(),
       description: description.trim(),
       descriptionBn: descriptionBn.trim() || description.trim(),
       isFlashSale,
@@ -952,6 +1043,20 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
             ? res.error
             : 'Firebase-এ পরিবর্তন সংরক্ষণ করা যায়নি।';
         setSaveError(errText);
+      } else {
+        // Delete any NEWLY uploaded images that were removed from gallery before saving
+        const keptUrls = new Set(syncedGallery.images);
+        sessionUploadedRef
+          .filter(m => !keptUrls.has(m.imageUrl))
+          .forEach(m => {
+            deleteProductR2ObjectAndMeta({
+              objectKey: m.objectKey,
+              imageUrl: m.imageUrl,
+              thumbnailKey: m.thumbnailKey,
+              imageId: m.imageId,
+            }).catch(() => {});
+          });
+        setSessionUploadedRef([]);
       }
     } catch (err: any) {
       setSaveError(err?.message || 'পণ্য আপডেট করতে সমস্যা হয়েছে।');
@@ -977,7 +1082,7 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleCancelAndCleanup}
             className="p-1.5 text-[#9ca3af] hover:text-white rounded-xl hover:bg-white/10 cursor-pointer transition-colors"
             aria-label="বন্ধ করুন"
           >
@@ -1122,77 +1227,92 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
             </div>
           </div>
 
-          {/* Image Upload & Preview */}
-          <div className="space-y-2 pt-1 border-t border-gray-100">
-            <label className="block font-bold text-gray-800">
-              পণ্যের ছবি পরিবর্তন (Image Upload / URL)
-            </label>
-            {uploadError && (
-              <p className="text-[#991b1b] text-xs font-medium bg-[#fef2f2] p-2.5 rounded-xl border border-[#fecaca] flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{uploadError}</span>
-              </p>
-            )}
-            <div className="flex flex-col sm:flex-row items-center gap-3">
-              {imageUrl && (
-                <div className="relative group shrink-0">
-                  <img
-                    src={imageUrl}
-                    alt="Product preview"
-                    referrerPolicy="no-referrer"
-                    className="w-20 h-20 object-cover rounded-xl border border-[#e6e3dd] bg-[#faf9f7]"
+          {/* Multi-Image Product Gallery (Max 10 Images -> Cloudflare R2) */}
+          <ProductGalleryManager
+            productId={product.id}
+            images={galleryImages}
+            onChange={setGalleryImages}
+            onUploadingChange={setIsUploading}
+            onTrackSessionUpload={meta => setSessionUploadedRef(prev => [...prev, meta])}
+          />
+
+          {/* Delivery, Return, Warranty & Specifications */}
+          <div className="space-y-2.5 pt-2 border-t border-gray-100">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">ডেলিভারি সময়</label>
+                <input
+                  type="text"
+                  value={deliveryDaysBn}
+                  onChange={e => setDeliveryDaysBn(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
+                  placeholder="যেমন: ২৪-৪৮ ঘণ্টা"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">রিটার্ন পলিসি</label>
+                <input
+                  type="text"
+                  value={returnPolicyBn}
+                  onChange={e => setReturnPolicyBn(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
+                  placeholder="যেমন: ৭ দিনের সহজ রিটার্ন"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">ওয়ারেন্টি (ঐচ্ছিক)</label>
+                <input
+                  type="text"
+                  value={warrantyBn}
+                  onChange={e => setWarrantyBn(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
+                  placeholder="না থাকলে খালি রাখুন"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-gray-800">স্পেসিফিকেশন (ঐচ্ছিক)</label>
+                <button
+                  type="button"
+                  onClick={() => setSpecRows(prev => [...prev, { key: '', value: '' }])}
+                  className="text-[11px] text-[#881337] font-semibold flex items-center gap-1 hover:underline cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>সারি যোগ করুন</span>
+                </button>
+              </div>
+              {specRows.map((row, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={row.key}
+                    onChange={e =>
+                      setSpecRows(prev => prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)))
+                    }
+                    placeholder="যেমন: ম্যাটেরিয়াল"
+                    className="w-2/5 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={row.value}
+                    onChange={e =>
+                      setSpecRows(prev => prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))
+                    }
+                    placeholder="যেমন: ১০০% কটন"
+                    className="flex-1 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs"
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      cleanupUnusedR2Asset(imageUrl, []).catch(() => {});
-                      setImageUrl('');
-                    }}
-                    className="absolute -top-1.5 -right-1.5 bg-[#881337] text-white rounded-full p-1 shadow-sm hover:bg-[#6d0f2c] cursor-pointer"
-                    title="ছবি মুছুন"
+                    onClick={() => setSpecRows(prev => prev.filter((_, i) => i !== idx))}
+                    className="p-1.5 text-gray-400 hover:text-rose-700 cursor-pointer"
+                    aria-label="মুছুন"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              )}
-
-              <div className="flex-1 w-full space-y-2">
-                <label className="border border-dashed border-[#d1d5db] hover:border-[#881337] hover:bg-[#faf9f7] rounded-xl p-3 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                  <div className="flex items-center gap-2">
-                    <Upload className="w-4 h-4 text-[#6b7280]" />
-                    <span className="text-xs font-semibold text-[#374151]">
-                      {isUploading
-                        ? `ছবি আপলোড হচ্ছে (${uploadProgress ?? 0}%)...`
-                        : 'ডিভাইস থেকে নতুন ছবি আপলোড করুন'}
-                    </span>
-                  </div>
-                  {isUploading && uploadProgress !== null && (
-                    <div className="w-full max-w-xs h-1.5 bg-[#e6e3dd] rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#881337] transition-all duration-150"
-                        style={{ width: `${uploadProgress}%` }}
-                      />
-                    </div>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    disabled={isUploading}
-                    onChange={handleImageFileChange}
-                  />
-                </label>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={imageUrl}
-                    onChange={e => setImageUrl(e.target.value)}
-                    placeholder="অথবা সরাসরি ইমেজ লিংক (https://...)"
-                    className="w-full bg-[#faf9f7] border border-[#e6e3dd] focus:border-[#881337] focus:bg-white rounded-xl px-3 py-2 text-xs font-mono focus:outline-hidden"
-                  />
-                </div>
-              </div>
+              ))}
             </div>
           </div>
 
@@ -1425,7 +1545,7 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
             <button
               type="button"
               disabled={isSaving}
-              onClick={onClose}
+              onClick={handleCancelAndCleanup}
               className="min-h-[40px] px-4 py-2 rounded-xl border border-[#e6e3dd] text-[#374151] font-semibold hover:bg-[#faf9f7] cursor-pointer transition-colors"
             >
               বাতিল করুন

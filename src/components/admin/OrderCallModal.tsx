@@ -15,6 +15,7 @@ import {
   PhoneOff,
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
+import { isValidCustomerPhone, sanitizePhoneForDialer } from '../../utils/cart';
 
 export const OrderCallModal: React.FC = () => {
   const {
@@ -104,17 +105,31 @@ export const OrderCallModal: React.FC = () => {
                 <span className="text-[10px] uppercase font-bold text-[#15803d] block">
                   {t('প্রধান মোবাইল নম্বর', 'Primary Phone')}
                 </span>
-                <span className="font-mono font-bold text-sm text-[#111827] tabular-nums">{order.phone}</span>
+                <span className="font-mono font-bold text-sm text-[#111827] tabular-nums">
+                  {order.phone || t('নম্বর দেওয়া নেই', 'No phone')}
+                </span>
                 <p className="text-[10px] text-gray-600">{order.customerName}</p>
               </div>
 
-              <a
-                href={`tel:${order.phone}`}
-                className="bg-[#15803d] hover:bg-[#166534] text-white font-bold px-3.5 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>{t('কল করুন', 'Call Now')}</span>
-              </a>
+              {isValidCustomerPhone(order.phone) ? (
+                <a
+                  href={`tel:${sanitizePhoneForDialer(order.phone)}`}
+                  className="bg-[#15803d] hover:bg-[#166534] text-white font-bold px-3.5 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>{t('কল করুন', 'Call Now')}</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  title={t('সঠিক ফোন নম্বর নেই', 'No valid phone number')}
+                  className="bg-gray-200 text-gray-500 font-bold px-3 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-not-allowed text-[11px]"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                  <span>{t('নম্বর নেই', 'Unavailable')}</span>
+                </button>
+              )}
             </div>
 
             {order.alternativePhone ? (
@@ -127,13 +142,17 @@ export const OrderCallModal: React.FC = () => {
                   <p className="text-[10px] text-gray-500">{t('দ্বিতীয় যোগাযোগ নম্বর', 'Secondary Contact')}</p>
                 </div>
 
-                <a
-                  href={`tel:${order.alternativePhone}`}
-                  className="bg-[#111827] hover:bg-gray-800 text-white font-bold px-3.5 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>{t('কল করুন', 'Call')}</span>
-                </a>
+                {isValidCustomerPhone(order.alternativePhone) ? (
+                  <a
+                    href={`tel:${sanitizePhoneForDialer(order.alternativePhone)}`}
+                    className="bg-[#111827] hover:bg-gray-800 text-white font-bold px-3.5 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>{t('কল করুন', 'Call')}</span>
+                  </a>
+                ) : (
+                  <span className="text-[10px] text-gray-500 font-medium">{t('অবৈধ নম্বর', 'Invalid')}</span>
+                )}
               </div>
             ) : (
               <div className="bg-[#faf9f7] border border-[#e6e3dd] rounded-2xl p-3.5 flex items-center text-gray-500">

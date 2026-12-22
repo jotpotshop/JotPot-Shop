@@ -21,13 +21,14 @@ import { useShop } from '../context/ShopContext';
 import { BD_DISTRICTS } from '../data/mockData';
 import { isImageIconUrl, resolveCategoryIcon } from '../utils/categoryAssets';
 import { HeaderGreeting } from './HeaderGreeting';
+import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 
 export const Header: React.FC = () => {
   const {
     language,
     setLanguage,
     t,
-    cart,
+    cartItemCount,
     wishlist,
     comparisonList,
     user,
@@ -37,11 +38,7 @@ export const Header: React.FC = () => {
     searchQuery,
     setSearchQuery,
     selectedCategory,
-    setSelectedCategory,
     selectedNeed,
-    setSelectedNeed,
-    setSelectedMaxBudget,
-    setIsAdminView,
     deliverySettings,
     websiteSettings,
     categories,
@@ -56,8 +53,6 @@ export const Header: React.FC = () => {
 
   const [showLocationDropdown, setShowLocationDropdown] = useState(false);
   const [showCategoryMenu, setShowCategoryMenu] = useState(false);
-
-  const cartItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,8 +103,8 @@ export const Header: React.FC = () => {
               {deliverySettings.chattogramFreeDeliveryOffer && deliverySettings.chattogramOfferTextBn
                 ? cleanOfferText(deliverySettings.chattogramOfferTextBn)
                 : t(
-                    '১৫০০ টাকার বেশি অর্ডারে ফ্রি ডেলিভারি (কোড: FREEDEL) ও সারা দেশে ক্যাশ অন ডেলিভারি',
-                    'Free Delivery on orders ৳1500+ (Code: FREEDEL) | Cash on Delivery Nationwide'
+                    '১৫০০ টাকার বেশি অর্ডারে ফ্রি ডেলিভারি সুবিধা ও সারা দেশে ক্যাশ অন ডেলিভারি',
+                    'Free Delivery on orders ৳1500+ | Cash on Delivery Nationwide'
                   )}
             </span>
           </div>
@@ -142,11 +137,7 @@ export const Header: React.FC = () => {
           <div className="flex flex-col items-start min-w-0 shrink-1 sm:shrink-0">
             <button
               onClick={() => {
-                setSelectedCategory(null);
-                setSelectedNeed(null);
-                setSelectedMaxBudget(null);
-                setIsAdminView(false);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
+                navigateTo('/');
               }}
               className="flex items-center space-x-2.5 text-left cursor-pointer group focus:outline-hidden"
             >
@@ -193,7 +184,7 @@ export const Header: React.FC = () => {
                 </span>
               </div>
             </button>
-            <div className="max-w-[205px] xs:max-w-[240px] sm:max-w-[340px] md:max-w-[360px] lg:max-w-[400px]">
+            <div className="w-full max-w-[162px] sm:max-w-[340px] md:max-w-[360px] lg:max-w-[400px] min-w-0">
               <HeaderGreeting />
             </div>
           </div>
@@ -296,29 +287,36 @@ export const Header: React.FC = () => {
 
             {/* Shopping Cart Button */}
             <button
+              type="button"
               onClick={() => setActiveModal('cart')}
-              className="relative flex items-center space-x-1.5 bg-[#faf9f7] hover:bg-gray-100 text-[#111827] px-2.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl transition-colors cursor-pointer border border-[#e6e3dd] shrink-0"
-              title={t('আপনার শপিং ব্যাগ খুলুন', 'Open Shopping Cart')}
+              aria-label={t(
+                `শপিং ব্যাগ খুলুন (${cartItemCount}টি পণ্য)`,
+                `Open Shopping Bag (${cartItemCount} items)`
+              )}
+              className="relative flex items-center justify-center sm:space-x-1.5 bg-[#faf9f7] hover:bg-gray-100 text-[#111827] px-2.5 sm:px-3.5 py-2 min-w-[42px] min-h-[42px] rounded-xl transition-colors cursor-pointer border border-[#e6e3dd] shrink-0"
+              title={t('আপনার শপিং ব্যাগ খুলুন', 'Open Shopping Bag')}
             >
-              <div className="relative">
-                <ShoppingCart className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#111827]" />
-                {cartItemsCount > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-[#881337] text-white text-[10px] font-semibold w-4 h-4 rounded-full flex items-center justify-center tabular-nums">
-                    {cartItemsCount}
+              <div className="relative flex items-center justify-center">
+                <ShoppingCart className="w-[18px] h-[18px] text-[#111827]" />
+                {cartItemCount > 0 && (
+                  <span className="absolute -top-2 -right-2 bg-[#881337] text-white text-[10px] font-bold min-w-[17px] h-[17px] px-1 rounded-full flex items-center justify-center tabular-nums">
+                    {cartItemCount}
                   </span>
                 )}
               </div>
-              <span className="text-xs font-semibold whitespace-nowrap">
+              <span className="text-xs font-semibold whitespace-nowrap hidden sm:inline">
                 <span className="hidden xl:inline">{t('শপিং ব্যাগ', 'Shopping Bag')}</span>
-                <span className="hidden sm:inline xl:hidden">{t('ব্যাগ', 'Bag')}</span>
+                <span className="xl:hidden">{t('ব্যাগ', 'Bag')}</span>
               </span>
             </button>
 
             {/* Customer Login & Registration */}
             {user.isLoggedIn ? (
               <button
+                type="button"
                 onClick={() => setActiveModal('account')}
-                className="flex items-center space-x-2 px-2 sm:px-3 py-1.5 min-h-[40px] text-[#111827] hover:bg-[#faf9f7] rounded-xl transition-colors cursor-pointer border border-[#e6e3dd] shrink-0"
+                aria-label={t('কাস্টমার ড্যাশবোর্ড', 'Customer Dashboard')}
+                className="flex items-center space-x-2 px-2 sm:px-3 py-1.5 min-w-[42px] min-h-[42px] text-[#111827] hover:bg-[#faf9f7] rounded-xl transition-colors cursor-pointer border border-[#e6e3dd] shrink-0"
                 title={t('কাস্টমার ড্যাশবোর্ড', 'Customer Dashboard')}
               >
                 <div className="w-7 h-7 rounded-full bg-[#111827] text-white flex items-center justify-center text-xs font-semibold shrink-0">
@@ -332,18 +330,19 @@ export const Header: React.FC = () => {
             ) : (
               <div className="flex items-center space-x-1.5 shrink-0">
                 <button
+                  type="button"
                   onClick={() => setActiveModal('login')}
-                  className="flex items-center space-x-1.5 bg-white hover:bg-[#faf9f7] text-[#111827] border border-[#e6e3dd] hover:border-gray-400 px-2.5 sm:px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className="flex items-center space-x-1 bg-white hover:bg-[#faf9f7] text-[#111827] border border-[#e6e3dd] hover:border-gray-400 px-2.5 sm:px-3 py-2 min-h-[42px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
                   title={t('কাস্টমার লগইন', 'Customer Login')}
                 >
-                  <User className="w-3.5 h-3.5 text-gray-600" />
-                  <span className="hidden sm:inline">{t('লগইন', 'Login')}</span>
-                  <span className="sm:hidden">{t('লগইন', 'Login')}</span>
+                  <User className="w-3.5 h-3.5 text-gray-600 shrink-0" />
+                  <span>{t('লগইন', 'Login')}</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => setActiveModal('register')}
-                  className="hidden lg:flex items-center space-x-1.5 bg-[#881337] hover:bg-[#9f1239] text-white px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className="hidden lg:flex items-center space-x-1.5 bg-[#881337] hover:bg-[#9f1239] text-white px-3.5 py-2 min-h-[42px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
                   title={t('নতুন অ্যাকাউন্ট তৈরি করুন', 'Create Account')}
                 >
                   <LogIn className="w-3.5 h-3.5" />
@@ -374,14 +373,14 @@ export const Header: React.FC = () => {
               <button
                 type="button"
                 onClick={handleVoiceSearch}
-                className="p-1.5 text-gray-500 hover:text-[#111827] rounded-lg"
-                aria-label="Voice Search"
+                className="min-w-[34px] min-h-[34px] flex items-center justify-center text-gray-500 hover:text-[#111827] rounded-lg cursor-pointer"
+                aria-label={t('ভয়েস সার্চ', 'Voice Search')}
               >
                 <Mic className="w-3.5 h-3.5" />
               </button>
               <button
                 type="submit"
-                className="bg-[#111827] text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg"
+                className="bg-[#111827] text-white text-[11px] font-semibold px-3 min-h-[34px] rounded-lg cursor-pointer"
               >
                 {t('খুঁজুন', 'Search')}
               </button>
@@ -414,13 +413,14 @@ export const Header: React.FC = () => {
                     const resolvedIcon = resolveCategoryIcon(cat.id, cat.icon);
                     const isImg = isImageIconUrl(resolvedIcon);
                     return (
-                      <button
+                      <a
                         key={cat.id}
-                        onClick={() => {
-                          setSelectedCategory(cat.id);
-                          setSelectedNeed(null);
-                          setSelectedMaxBudget(null);
+                        href={buildCategoryUrl(cat.id)}
+                        onClick={e => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                          e.preventDefault();
                           setShowCategoryMenu(false);
+                          navigateTo(buildCategoryUrl(cat.id));
                         }}
                         className="w-full text-left px-4 py-2.5 hover:bg-[#faf9f7] hover:text-[#881337] flex items-center space-x-3 transition-colors cursor-pointer text-gray-800"
                       >
@@ -430,7 +430,7 @@ export const Header: React.FC = () => {
                           <Tag className="w-4 h-4 text-gray-400 shrink-0" />
                         )}
                         <span className="font-medium">{language === 'bn' ? cat.nameBn : cat.name}</span>
-                      </button>
+                      </a>
                     );
                   })}
                 </div>
@@ -438,73 +438,86 @@ export const Header: React.FC = () => {
             </div>
 
             {/* Quick Links */}
-            <button
-              onClick={() => {
-                setSelectedCategory(null);
-                setSelectedNeed(null);
-                setSelectedMaxBudget(null);
+            <a
+              href="/"
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                navigateTo('/');
               }}
               className={`py-2.5 hover:text-[#881337] transition-colors cursor-pointer ${
-                !selectedCategory && !selectedNeed ? 'text-[#881337] font-semibold' : 'text-gray-700'
+                !selectedCategory && !selectedNeed && (typeof window === 'undefined' || window.location.pathname === '/')
+                  ? 'text-[#881337] font-semibold'
+                  : 'text-gray-700'
               }`}
             >
               {t('হোম', 'Home')}
-            </button>
-            <button
-              onClick={() => {
-                setSelectedCategory('deals-offers');
-                setSelectedNeed(null);
+            </a>
+            <a
+              href={buildCategoryUrl('deals-offers')}
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                navigateTo(buildCategoryUrl('deals-offers'));
               }}
               className={`py-2.5 hover:text-[#881337] transition-colors cursor-pointer ${
                 selectedCategory === 'deals-offers' ? 'text-[#881337] font-semibold' : 'text-[#881337] font-medium'
               }`}
             >
               {t('বিশেষ অফার', 'Special Deals')}
-            </button>
-            <button
-              onClick={() => {
-                setSelectedCategory('men-fashion');
-                setSelectedNeed(null);
+            </a>
+            <a
+              href={buildCategoryUrl('men-fashion')}
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                navigateTo(buildCategoryUrl('men-fashion'));
               }}
               className={`py-2.5 hover:text-[#881337] transition-colors cursor-pointer ${
                 selectedCategory === 'men-fashion' ? 'text-[#881337] font-semibold' : 'text-gray-700'
               }`}
             >
               {t('ছেলেদের কালেকশন', 'Men')}
-            </button>
-            <button
-              onClick={() => {
-                setSelectedCategory('women-fashion');
-                setSelectedNeed(null);
+            </a>
+            <a
+              href={buildCategoryUrl('women-fashion')}
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                navigateTo(buildCategoryUrl('women-fashion'));
               }}
               className={`py-2.5 hover:text-[#881337] transition-colors cursor-pointer ${
                 selectedCategory === 'women-fashion' ? 'text-[#881337] font-semibold' : 'text-gray-700'
               }`}
             >
               {t('মেয়েদের কালেকশন', 'Women')}
-            </button>
-            <button
-              onClick={() => {
-                setSelectedCategory('gadgets');
-                setSelectedNeed(null);
+            </a>
+            <a
+              href={buildCategoryUrl('gadgets')}
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                navigateTo(buildCategoryUrl('gadgets'));
               }}
               className={`py-2.5 hover:text-[#881337] transition-colors cursor-pointer ${
                 selectedCategory === 'gadgets' ? 'text-[#881337] font-semibold' : 'text-gray-700'
               }`}
             >
               {t('গ্যাজেট ও ডিভাইস', 'Gadgets')}
-            </button>
-            <button
-              onClick={() => {
-                setSelectedCategory('gift-items');
-                setSelectedNeed('gift');
+            </a>
+            <a
+              href={buildCategoryUrl('gift-items', { need: 'gift' })}
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                navigateTo(buildCategoryUrl('gift-items', { need: 'gift' }));
               }}
               className={`py-2.5 hover:text-[#881337] transition-colors cursor-pointer ${
                 selectedCategory === 'gift-items' ? 'text-[#881337] font-semibold' : 'text-gray-700'
               }`}
             >
               {t('উপহার সামগ্রী', 'Gifts')}
-            </button>
+            </a>
           </div>
 
           {/* Utility actions */}

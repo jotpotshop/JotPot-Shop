@@ -23,7 +23,7 @@ export const ProductComparisonModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7]">
           <div className="flex items-center gap-3">

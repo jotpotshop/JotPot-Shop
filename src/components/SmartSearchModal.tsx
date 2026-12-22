@@ -15,6 +15,7 @@ import {
 import { useShop } from '../context/ShopContext';
 import { parseSmartSearchQuery, filterProductsBySmartSearch } from '../utils/searchParser';
 import { getAvailableStock } from '../utils/inventory';
+import { buildCategoryUrl, buildProductUrl, navigateTo } from '../utils/navigation';
 
 export const SmartSearchModal: React.FC = () => {
   const {
@@ -26,7 +27,6 @@ export const SmartSearchModal: React.FC = () => {
     t,
     formatPrice,
     addToCart,
-    setQuickViewProduct,
     language,
   } = useShop();
 
@@ -38,6 +38,23 @@ export const SmartSearchModal: React.FC = () => {
       setInputVal(searchQuery);
     }
   }, [activeModal, searchQuery]);
+
+  useEffect(() => {
+    if (activeModal !== 'search') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveModal(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activeModal, setActiveModal]);
 
   if (activeModal !== 'search') return null;
 
@@ -84,10 +101,20 @@ export const SmartSearchModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-start justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto sm:my-8 border border-[#e6e3dd]">
+    <div
+      className="fixed inset-0 z-50 bg-black/55 flex items-start justify-center p-2.5 sm:p-6 overflow-y-auto"
+      onClick={e => {
+        if (e.target === e.currentTarget) setActiveModal(null);
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('পণ্য খুঁজুন', 'Search Products')}
+        className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden my-auto sm:my-8 border border-[#e6e3dd]"
+      >
         {/* Search Input Bar */}
-        <div className="p-4 sm:p-5 border-b border-[#e6e3dd] bg-[#faf9f7]">
+        <div className="p-3.5 sm:p-5 border-b border-[#e6e3dd] bg-[#faf9f7]">
           <div className="flex items-center gap-3">
             <div className="relative flex-1">
               <Search className="w-4.5 h-4.5 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -179,7 +206,7 @@ export const SmartSearchModal: React.FC = () => {
         </div>
 
         {/* Content Body */}
-        <div className="p-4 sm:p-5 max-h-[65vh] overflow-y-auto">
+        <div className="p-3.5 sm:p-5 max-h-[65dvh] overflow-y-auto">
           {/* Query Suggestions */}
           {!inputVal && (
             <div className="mb-5">
@@ -284,15 +311,18 @@ export const SmartSearchModal: React.FC = () => {
                           <span className="text-[11px] font-medium text-gray-500">
                             {language === 'bn' ? prod.categoryBn : prod.category}
                           </span>
-                          <h4
-                            onClick={() => {
-                              setQuickViewProduct(prod);
-                              setActiveModal('quickView');
+                          <a
+                            href={buildProductUrl(prod.id)}
+                            onClick={e => {
+                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                              e.preventDefault();
+                              setActiveModal(null);
+                              navigateTo(buildProductUrl(prod.id));
                             }}
-                            className="text-xs sm:text-sm font-semibold text-[#111827] hover:text-[#881337] truncate cursor-pointer transition-colors mt-0.5"
+                            className="block text-xs sm:text-sm font-semibold text-[#111827] hover:text-[#881337] line-clamp-2 break-words leading-snug cursor-pointer transition-colors mt-0.5"
                           >
                             {language === 'bn' ? prod.nameBn : prod.name}
-                          </h4>
+                          </a>
 
                           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-gray-500 mt-1 tabular-nums">
                             {hasReviews && (
@@ -359,7 +389,10 @@ export const SmartSearchModal: React.FC = () => {
         <div className="px-4 py-3 bg-[#faf9f7] border-t border-[#e6e3dd] flex items-center justify-between text-xs text-gray-600">
           <span>{t('সহজ ও নিরাপদ অর্ডারিং — ক্যাশ অন ডেলিভারি সুবিধা', 'Simple checkout with Cash on Delivery')}</span>
           <button
-            onClick={() => setActiveModal(null)}
+            onClick={() => {
+              setActiveModal(null);
+              navigateTo(buildCategoryUrl('all', { q: inputVal.trim() || null }));
+            }}
             className="text-[#881337] font-semibold hover:underline flex items-center gap-1 cursor-pointer"
           >
             <span>{t('সব পণ্য দেখুন', 'View All')}</span>

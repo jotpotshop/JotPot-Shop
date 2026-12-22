@@ -64,6 +64,46 @@ function apiDevPlugin(): Plugin {
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ success: false, error: err?.message || 'Dev storage server error' }));
           }
+        } else if (req.url && req.url.startsWith('/api/coupons')) {
+          try {
+            let bodyText = '';
+            if (req.method === 'POST') {
+              for await (const chunk of req) {
+                bodyText += chunk;
+              }
+            }
+
+            const protocol = req.headers['x-forwarded-proto'] || 'http';
+            const host = req.headers.host || 'localhost:3000';
+            const fullUrl = `${protocol}://${host}${req.url}`;
+
+            const webReq = new Request(fullUrl, {
+              method: req.method,
+              headers: req.headers as any,
+              body: req.method === 'POST' ? bodyText : undefined,
+            });
+
+            const { handleCouponRequest } = await import('./src/server/couponHandler.ts');
+            const webRes = await handleCouponRequest(webReq, {
+              ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
+              FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID || 'jotpotshop',
+              FIREBASE_DATABASE_ID:
+                process.env.FIREBASE_DATABASE_ID ||
+                'ai-studio-jotpotshop-389ae0a3-7bb3-43e0-a886-7d4d77268b7f',
+            });
+
+            res.statusCode = webRes.status;
+            webRes.headers.forEach((val, key) => {
+              res.setHeader(key, val);
+            });
+
+            const resText = await webRes.text();
+            res.end(resText);
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ valid: false, message: err?.message || 'Dev coupon server error' }));
+          }
         } else if (req.url && (req.url.startsWith('/api/ai-chat') || req.url.startsWith('/api/chat'))) {
           try {
             let bodyText = '';
@@ -86,6 +126,11 @@ function apiDevPlugin(): Plugin {
             const { handleAiChatRequest } = await import('./src/server/aiChatHandler.ts');
             const webRes = await handleAiChatRequest(webReq, {
               GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+              ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
+              FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID || 'jotpotshop',
+              FIREBASE_DATABASE_ID:
+                process.env.FIREBASE_DATABASE_ID ||
+                'ai-studio-jotpotshop-389ae0a3-7bb3-43e0-a886-7d4d77268b7f',
             });
 
             res.statusCode = webRes.status;

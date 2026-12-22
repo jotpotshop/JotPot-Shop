@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ShoppingBag, Plus, Check, Package } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { getAvailableStock } from '../utils/inventory';
+import { buildProductUrl, navigateTo } from '../utils/navigation';
 
 export const CompleteTheLookSection: React.FC = () => {
   const {
@@ -112,8 +113,14 @@ export const CompleteTheLookSection: React.FC = () => {
 
           return (
             <React.Fragment key={prod.id}>
-              <div
-                className={`border rounded-xl p-3.5 flex items-center space-x-3.5 ${
+              <a
+                href={buildProductUrl(prod.id)}
+                onClick={e => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigateTo(buildProductUrl(prod.id));
+                }}
+                className={`border rounded-xl p-3.5 flex items-center space-x-3.5 hover:border-white/40 transition-colors cursor-pointer ${
                   isItemOut
                     ? 'bg-rose-950/30 border-rose-500/30 opacity-75'
                     : 'bg-white/5 border-white/15'
@@ -162,7 +169,7 @@ export const CompleteTheLookSection: React.FC = () => {
                     )}
                   </div>
                 </div>
-              </div>
+              </a>
 
               {index < bundleProducts.length - 1 && (
                 <div className="hidden sm:flex items-center justify-center text-white/50 -mx-6 z-10 pointer-events-none">

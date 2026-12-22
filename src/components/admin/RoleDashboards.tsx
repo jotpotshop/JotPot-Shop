@@ -215,35 +215,31 @@ export const RoleDashboards: React.FC<RoleDashboardsProps> = ({
     rolePermissions,
     hasPermission,
     formatPrice,
-    purgeAllDemoData,
     t,
   } = useShop();
 
-  // Common calculations
-  const pendingOrders = orders.filter(o => o.status === 'Pending');
-  const confirmedOrders = orders.filter(o => o.status === 'Confirmed');
-  const shippedOrders = orders.filter(o => o.status === 'Shipped');
-  const deliveredOrders = orders.filter(o => o.status === 'Delivered');
+  // Active (non-archived) orders only for accurate dashboard statistics
+  const activeOrders = orders.filter(o => !o.isDeleted);
+  const pendingOrders = activeOrders.filter(o => o.status === 'Pending');
+  const confirmedOrders = activeOrders.filter(o => o.status === 'Confirmed');
+  const shippedOrders = activeOrders.filter(o => o.status === 'Shipped');
+  const deliveredOrders = activeOrders.filter(o => o.status === 'Delivered');
   const lowStockProducts = products.filter(p => p.stock <= p.lowStockThreshold);
   const outOfStockProducts = products.filter(p => p.stock === 0);
 
-  const totalSales = orders.reduce((sum, o) => (o.status !== 'Cancelled' ? sum + o.totalAmount : sum), 0);
-  const totalBkashNagadSales = orders
+  const totalSales = activeOrders.reduce((sum, o) => (o.status !== 'Cancelled' ? sum + o.totalAmount : sum), 0);
+  const totalBkashNagadSales = activeOrders
     .filter(o => (o.paymentMethod === 'bkash' || o.paymentMethod === 'nagad') && o.status !== 'Cancelled')
     .reduce((sum, o) => sum + o.totalAmount, 0);
-  const totalCodSales = orders
+  const totalCodSales = activeOrders
     .filter(o => o.paymentMethod === 'cod' && o.status !== 'Cancelled')
     .reduce((sum, o) => sum + o.totalAmount, 0);
 
   const unreadChatCount = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
-  const demoOrderIds = ['ORD-9821', 'ORD-9822', 'ORD-9823', 'ORD-9824', 'ORD-9825', 'JPS-2026-9204', 'JPS-2026-8941', 'JPS-2026-7812'];
-  const demoOrdersCount = orders.filter(o => demoOrderIds.includes(o.id) || o.id.startsWith('DEMO-') || ['01819234567', '01711223344', '01912998877'].includes(o.phone.replace(/\D/g, ''))).length;
 
   // Quick product search state for Staff / front desk lookup
   const [staffProductSearch, setStaffProductSearch] = useState('');
   const [showRestrictedModules, setShowRestrictedModules] = useState(false);
-  const [confirmPurgeDemo, setConfirmPurgeDemo] = useState(false);
-  const [purgeFeedback, setPurgeFeedback] = useState<{ text: string; success: boolean } | null>(null);
 
   const searchedStaffProducts = staffProductSearch.trim()
     ? products.filter(
@@ -1349,97 +1345,6 @@ export const RoleDashboards: React.FC<RoleDashboardsProps> = ({
               <p className="text-xs text-[#9ca3af] leading-relaxed">
                 সমস্ত কাস্টমার মেসেজ এক ইউনিফাইড ইনবক্সে সেন্ট্রালাইজড আছে। এআই সেলস অ্যাসিস্ট্যান্ট নিয়ন্ত্রণযোগ্য।
               </p>
-            </div>
-          </div>
-
-          {/* Super Admin: Clean All Demo Data Card */}
-          <div className="bg-white border border-[#e6e3dd] rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-[#881337] flex items-center justify-center shrink-0">
-                  <Trash2 className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="font-bold text-sm sm:text-base text-[#111827]">
-                    সুপার এডমিন: ডেমো ডেটা নিয়ন্ত্রণ ও ক্লিনআপ
-                  </h4>
-                  <p className="text-xs text-[#6b7280] mt-1 leading-relaxed">
-                    কাস্টমারদের কাছে যেকোনো ডেমো অর্ডার বা ডেমো প্রোফাইল লুকানো হয়েছে। চাইলে এক ক্লিকে ডেমো অর্ডার ও ডেমো কাস্টমার মুছে ফেলতে পারেন (রিয়েল ডেটা অক্ষুণ্ণ থাকবে)।
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {!confirmPurgeDemo ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmPurgeDemo(true);
-                      setPurgeFeedback(null);
-                    }}
-                    className="min-h-[38px] bg-[#881337] hover:bg-[#6d0f2c] text-white font-semibold text-xs px-4 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    <span>সকল ডেমো মুছে ফেলুন</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2 bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3 py-1.5">
-                    <span className="text-xs font-semibold text-[#991b1b]">নিশ্চিত?</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = purgeAllDemoData();
-                        setPurgeFeedback({ text: res.message, success: res.success });
-                        setConfirmPurgeDemo(false);
-                      }}
-                      className="bg-[#991b1b] hover:bg-[#7f1d1d] text-white font-semibold text-xs px-3 py-1 rounded-lg cursor-pointer transition-colors"
-                    >
-                      হ্যাঁ, মুছুন
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmPurgeDemo(false)}
-                      className="bg-white border border-[#e6e3dd] text-[#374151] hover:text-[#111827] font-medium text-xs px-2.5 py-1 rounded-lg cursor-pointer transition-colors"
-                    >
-                      বাতিল
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {purgeFeedback && (
-              <div
-                className={`p-3 rounded-xl border text-xs font-medium ${
-                  purgeFeedback.success
-                    ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#15803d]'
-                    : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
-                }`}
-              >
-                {purgeFeedback.text}
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs tabular-nums">
-              <div className="bg-[#faf9f7] p-3 rounded-xl border border-[#e6e3dd]">
-                <span className="text-[#6b7280] block text-[11px] font-medium">ডেমো অর্ডার শনাক্ত</span>
-                <span className="font-bold text-[#881337] text-sm mt-0.5 block">{demoOrdersCount} টি</span>
-              </div>
-              <div className="bg-[#faf9f7] p-3 rounded-xl border border-[#e6e3dd]">
-                <span className="text-[#6b7280] block text-[11px] font-medium">রিয়েল কাস্টমার অর্ডার</span>
-                <span className="font-bold text-[#15803d] text-sm mt-0.5 block">{orders.length - demoOrdersCount} টি</span>
-              </div>
-              <div className="bg-[#faf9f7] p-3 rounded-xl border border-[#e6e3dd]">
-                <span className="text-[#6b7280] block text-[11px] font-medium">কাস্টমার ভিউ স্ট্যাটাস</span>
-                <span className="font-semibold text-[#111827] text-xs flex items-center gap-1 mt-0.5">
-                  <CheckCircle className="w-3.5 h-3.5 text-[#15803d]" />
-                  <span>১০০% রিয়েলিস্টিক</span>
-                </span>
-              </div>
-              <div className="bg-[#faf9f7] p-3 rounded-xl border border-[#e6e3dd]">
-                <span className="text-[#6b7280] block text-[11px] font-medium">কাস্টমার অথেন্টিকেশন</span>
-                <span className="font-semibold text-[#15803d] text-xs mt-0.5 block">ইমেইল/ফোন ও পাসওয়ার্ড</span>
-              </div>
             </div>
           </div>
 

@@ -3,6 +3,7 @@ import { Heart, Star, ShoppingBag, Eye, Scale, Check, Package } from 'lucide-rea
 import { Product } from '../types';
 import { useShop } from '../context/ShopContext';
 import { getAvailableStock, getStockStatusInfo } from '../utils/inventory';
+import { buildProductUrl, navigateTo } from '../utils/navigation';
 
 interface ProductCardProps {
   product: Product;
@@ -15,6 +16,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
     t,
     formatPrice,
     addToCart,
+    startBuyNow,
     toggleWishlist,
     isInWishlist,
     comparisonList,
@@ -25,8 +27,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   } = useShop();
 
   const [imageError, setImageError] = useState(false);
+  const [justAdded, setJustAdded] = useState(false);
 
   const liveProduct = products.find(p => p.id === product.id) || product;
+  const productUrl = buildProductUrl(liveProduct.id);
   const isWished = isInWishlist(liveProduct.id);
   const isCompared = comparisonList.includes(liveProduct.id);
   const saveAmount = liveProduct.oldPrice && liveProduct.oldPrice > liveProduct.price
@@ -47,19 +51,26 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       ).toFixed(1)
     : null;
 
+  const handleOpenProduct = (e?: React.MouseEvent) => {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)) return;
+    if (e) e.preventDefault();
+    navigateTo(productUrl);
+  };
+
   const handleQuickBuy = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isOutOfStock) return;
-    const added = addToCart(liveProduct, 1);
-    if (added) {
-      setActiveModal('checkout');
-    }
+    startBuyNow(liveProduct, 1);
   };
 
   const handleAddToCart = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isOutOfStock) return;
-    addToCart(liveProduct, 1);
+    if (isOutOfStock || justAdded) return;
+    const added = addToCart(liveProduct, 1);
+    if (added) {
+      setJustAdded(true);
+      setTimeout(() => setJustAdded(false), 700);
+    }
   };
 
   const handleToggleCompare = (e: React.MouseEvent) => {
@@ -71,18 +82,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
     }
   };
 
-  const primaryImage = liveProduct.images?.[0];
+  const primaryMeta = liveProduct.productImages?.find(m => m.isPrimary) || liveProduct.productImages?.[0];
+  const primaryImage = primaryMeta?.thumbnailUrl || primaryMeta?.imageUrl || liveProduct.images?.[0];
 
   return (
     <div
-      onClick={() => {
-        setQuickViewProduct(liveProduct);
-        setActiveModal('quickView');
-      }}
+      onClick={() => navigateTo(productUrl)}
       className="group bg-white rounded-2xl border border-[#e6e3dd] hover:border-gray-400 overflow-hidden transition-all duration-200 flex flex-col justify-between cursor-pointer relative"
     >
       {/* Image Container */}
-      <div className="relative aspect-[4/4] w-full bg-[#faf9f7] overflow-hidden">
+      <a
+        href={productUrl}
+        onClick={handleOpenProduct}
+        className="relative aspect-[4/4] w-full bg-[#faf9f7] overflow-hidden block"
+      >
         {primaryImage && !imageError ? (
           <img
             src={primaryImage}
@@ -113,6 +126,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         <div className="absolute top-2.5 right-2.5 flex flex-col space-y-1.5 z-10">
           <button
             onClick={e => {
+              e.preventDefault();
               e.stopPropagation();
               toggleWishlist(liveProduct.id);
             }}
@@ -127,7 +141,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </button>
 
           <button
-            onClick={handleToggleCompare}
+            onClick={e => {
+              e.preventDefault();
+              handleToggleCompare(e);
+            }}
             title={t('তুলনা করুন', 'Compare')}
             className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
               isCompared
@@ -143,6 +160,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         <div className="absolute inset-x-2.5 bottom-2.5 hidden sm:flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             onClick={e => {
+              e.preventDefault();
               e.stopPropagation();
               setQuickViewProduct(liveProduct);
               setActiveModal('quickView');
@@ -150,10 +168,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             className="w-full bg-white hover:bg-[#faf9f7] text-[#111827] border border-[#e6e3dd] text-xs font-medium py-2 rounded-lg shadow-xs flex items-center justify-center space-x-1.5 transition-colors cursor-pointer"
           >
             <Eye className="w-3.5 h-3.5 text-gray-600" />
-            <span>{t('বিস্তারিত দেখুন', 'Quick View')}</span>
+            <span>{t('কুইক ভিউ', 'Quick View')}</span>
           </button>
         </div>
-      </div>
+      </a>
 
       {/* Product Details */}
       <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between">
@@ -173,9 +191,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </div>
 
           {/* Product Title */}
-          <h3 className="text-[13px] sm:text-sm font-medium text-[#111827] line-clamp-2 leading-[1.6] group-hover:text-[#881337] transition-colors mb-1.5 min-h-[2.8em]">
+          <a
+            href={productUrl}
+            onClick={handleOpenProduct}
+            className="block text-[13px] sm:text-sm font-medium text-[#111827] line-clamp-2 leading-[1.6] group-hover:text-[#881337] transition-colors mb-1.5 min-h-[2.8em]"
+          >
             {language === 'bn' ? liveProduct.nameBn : liveProduct.name}
-          </h3>
+          </a>
 
           {/* Clean Unboxed Stock Status */}
           {isOutOfStock ? (
@@ -211,30 +233,45 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
             <button
+              type="button"
               disabled={isOutOfStock}
               onClick={handleAddToCart}
-              className={`w-full text-[11px] sm:text-xs font-medium py-2 min-h-[38px] rounded-xl flex items-center justify-center space-x-1 transition-colors border ${
+              aria-label={t('ব্যাগে যোগ করুন', 'Add to Bag')}
+              className={`w-full text-[11px] sm:text-xs font-medium py-2 px-1.5 min-h-[40px] rounded-xl flex items-center justify-center gap-1 whitespace-nowrap transition-colors border ${
                 isOutOfStock
                   ? 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed'
+                  : justAdded
+                  ? 'bg-emerald-50 border-emerald-200 text-[#15803d] cursor-pointer'
                   : 'bg-[#faf9f7] hover:bg-gray-100 border-[#e6e3dd] text-[#111827] cursor-pointer'
               }`}
             >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span>{isOutOfStock ? t('স্টক নেই', 'Out') : t('ব্যাগ', 'Cart')}</span>
+              {justAdded ? (
+                <Check className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {isOutOfStock
+                  ? t('শেষ', 'Out')
+                  : justAdded
+                  ? t('যোগ হয়েছে', 'Added')
+                  : t('ব্যাগ', 'Bag')}
+              </span>
             </button>
 
             <button
+              type="button"
               disabled={isOutOfStock}
               onClick={handleQuickBuy}
-              className={`w-full text-[11px] sm:text-xs font-semibold py-2 min-h-[38px] rounded-xl flex items-center justify-center transition-colors ${
+              className={`w-full text-[11px] sm:text-xs font-semibold py-2 px-1.5 min-h-[40px] rounded-xl flex items-center justify-center whitespace-nowrap transition-colors ${
                 isOutOfStock
                   ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                   : 'bg-[#881337] hover:bg-[#9f1239] text-white cursor-pointer'
               }`}
             >
-              <span>{isOutOfStock ? t('স্টক শেষ', 'Unavailable') : t('অর্ডার করুন', 'Order Now')}</span>
+              <span>{isOutOfStock ? t('স্টক শেষ', 'Unavailable') : t('অর্ডার', 'Buy Now')}</span>
             </button>
           </div>
         </div>

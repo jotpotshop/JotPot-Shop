@@ -36,6 +36,7 @@ import {
   PaymentSettings,
   DeliverySettings,
   Order,
+  OrderAuditLogEntry,
   BundleOffer,
   ReturnPolicySettings,
   SeoSettings,
@@ -50,7 +51,12 @@ import {
   TrustSectionSettings,
 } from '../types';
 import { getAvailableStock } from '../utils/inventory';
-import { INITIAL_PRODUCTS } from '../data/mockData';
+import {
+  calculateDeliveryFee,
+  CouponValidationItem,
+  normalizeCouponCode,
+  validateCoupon,
+} from '../utils/cart';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
 // Project Configuration matching existing Firebase Project
@@ -342,16 +348,7 @@ export const STAFF_ALLOWLIST_EMAILS = [
   'staff.sultana@jotpotshop.com',
 ];
 
-const KNOWN_STAFF_CREDENTIALS: Record<string, string> = {
-  'mdmahmudulhashan0@gmail.com': 'MahmuduLHashAn0@#',
-  'jotpotshop.official@gmail.com': 'MahmuduLHashAn0@#',
-  'admin.nusrat@jotpotshop.com': 'AdminPassword123!',
-  'manager.mahmud@jotpotshop.com': 'ManagerPassword123!',
-  'staff.sultana@jotpotshop.com': 'StaffPassword123!',
-};
-
 export const MASTER_SUPER_ADMIN_EMAIL = 'mdmahmudulhashan0@gmail.com';
-export const MASTER_SUPER_ADMIN_PASS = 'MahmuduLHashAn0@#';
 
 export function isCurrentUserStaffEmail(): boolean {
   const email = auth.currentUser?.email?.toLowerCase().trim() || '';
@@ -475,20 +472,6 @@ export async function signInStaffWithFirebaseAuth(
     const cred = await signInWithEmailAndPassword(auth, cleanEmail, cleanPass);
     return { success: true, user: cred.user };
   } catch (err: any) {
-    // Only auto-provision known built-in seeded staff accounts on first use if their password matches exactly
-    const expectedPass = KNOWN_STAFF_CREDENTIALS[cleanEmail];
-    if (
-      expectedPass &&
-      expectedPass === cleanPass &&
-      (err?.code === 'auth/user-not-found' || err?.code === 'auth/invalid-credential')
-    ) {
-      try {
-        const created = await createUserWithEmailAndPassword(auth, cleanEmail, cleanPass);
-        return { success: true, user: created.user };
-      } catch (createErr: any) {
-        return { success: false, error: createErr?.message || err?.message };
-      }
-    }
     return { success: false, error: err?.message || 'ভুল ইমেইল অথবা পাসওয়ার্ড!' };
   }
 }
@@ -528,50 +511,12 @@ export async function ensureAdminFirebaseAuthSession(
       }
     }
 
-    const password =
-      providedPassword ||
-      KNOWN_STAFF_CREDENTIALS[cleanTargetEmail] ||
-      (cleanTargetEmail === MASTER_SUPER_ADMIN_EMAIL ? MASTER_SUPER_ADMIN_PASS : undefined);
-
-    if (!password) {
-      if (current && STAFF_ALLOWLIST_EMAILS.includes((current.email || '').toLowerCase())) {
-        return current;
-      }
-      const cred = await signInWithEmailAndPassword(
-        auth,
-        MASTER_SUPER_ADMIN_EMAIL,
-        MASTER_SUPER_ADMIN_PASS
-      );
-      return cred.user;
+    if (!providedPassword) {
+      return auth.currentUser;
     }
 
-    try {
-      const cred = await signInWithEmailAndPassword(auth, cleanTargetEmail, password);
-      return cred.user;
-    } catch (authErr: any) {
-      if (
-        (authErr?.code === 'auth/user-not-found' || authErr?.code === 'auth/invalid-credential') &&
-        KNOWN_STAFF_CREDENTIALS[cleanTargetEmail] === password
-      ) {
-        try {
-          const cred = await createUserWithEmailAndPassword(auth, cleanTargetEmail, password);
-          return cred.user;
-        } catch {
-          const masterCred = await signInWithEmailAndPassword(
-            auth,
-            MASTER_SUPER_ADMIN_EMAIL,
-            MASTER_SUPER_ADMIN_PASS
-          );
-          return masterCred.user;
-        }
-      }
-      const masterCred = await signInWithEmailAndPassword(
-        auth,
-        MASTER_SUPER_ADMIN_EMAIL,
-        MASTER_SUPER_ADMIN_PASS
-      );
-      return masterCred.user;
-    }
+    const cred = await signInWithEmailAndPassword(auth, cleanTargetEmail, providedPassword);
+    return cred.user;
   } catch (err) {
     console.warn('ensureAdminFirebaseAuthSession notice:', err);
     return auth.currentUser;
@@ -1159,8 +1104,66 @@ export function sanitizeProductRecords(rawItems: any[]): Product[] {
       }
     }
 
+    const rawImagesList: string[] = Array.isArray(item.images)
+      ? Array.from(
+          new Set(
+            item.images
+              .filter((u: unknown): u is string => typeof u === 'string' && u.trim().length > 0)
+              .map((u: string) => u.trim())
+          )
+        )
+      : [];
+
+    let sanitizedProductImages: any[] | undefined = undefined;
+    if (Array.isArray(item.productImages) && item.productImages.length > 0) {
+      const seenUrls = new Set<string>();
+      const cleanedMetas = item.productImages
+        .filter((m: any) => m && typeof m === 'object' && typeof m.imageUrl === 'string' && m.imageUrl.trim().length > 0)
+        .map((m: any, idx: number) => ({
+          productId: String(m.productId || item.id || ''),
+          imageId: String(m.imageId || `img_${idx}`),
+          objectKey: String(m.objectKey || ''),
+          imageUrl: String(m.imageUrl).trim(),
+          ...(typeof m.thumbnailUrl === 'string' && m.thumbnailUrl.trim() ? { thumbnailUrl: m.thumbnailUrl.trim() } : {}),
+          ...(typeof m.thumbnailKey === 'string' && m.thumbnailKey.trim() ? { thumbnailKey: m.thumbnailKey.trim() } : {}),
+          displayOrder: typeof m.displayOrder === 'number' && Number.isFinite(m.displayOrder) ? m.displayOrder : idx,
+          isPrimary: Boolean(m.isPrimary),
+          uploadedAt: typeof m.uploadedAt === 'string' ? m.uploadedAt : new Date().toISOString(),
+          ...(typeof m.contentType === 'string' ? { contentType: m.contentType } : {}),
+          ...(typeof m.fileSize === 'number' ? { fileSize: m.fileSize } : {}),
+          ...(typeof m.width === 'number' ? { width: m.width } : {}),
+          ...(typeof m.height === 'number' ? { height: m.height } : {}),
+          ...(typeof m.sourceHash === 'string' ? { sourceHash: m.sourceHash } : {}),
+        }))
+        .sort((a: any, b: any) => a.displayOrder - b.displayOrder)
+        .filter((m: any) => {
+          if (seenUrls.has(m.imageUrl)) return false;
+          seenUrls.add(m.imageUrl);
+          return true;
+        })
+        .slice(0, 10);
+
+      if (cleanedMetas.length > 0) {
+        const hasPrimary = cleanedMetas.some((m: any) => m.isPrimary);
+        sanitizedProductImages = cleanedMetas.map((m: any, idx: number) => ({
+          ...m,
+          displayOrder: idx,
+          isPrimary: hasPrimary ? m.isPrimary && cleanedMetas.findIndex((x: any) => x.isPrimary) === idx : idx === 0,
+        }));
+      }
+    }
+
+    const finalImages =
+      sanitizedProductImages && sanitizedProductImages.length > 0
+        ? [
+            ...sanitizedProductImages.filter((m: any) => m.isPrimary).map((m: any) => m.imageUrl),
+            ...sanitizedProductImages.filter((m: any) => !m.isPrimary).map((m: any) => m.imageUrl),
+          ]
+        : rawImagesList.slice(0, 10);
+
     const sanitized: any = {
       ...cleanFirestorePayload(item),
+      images: finalImages,
       isPublished: item.isPublished !== false,
       stock:
         typeof item.stock === 'number' && !isNaN(item.stock)
@@ -1171,6 +1174,12 @@ export function sanitizeProductRecords(rawItems: any[]): Product[] {
           ? item.lowStockThreshold
           : 5,
     };
+
+    if (sanitizedProductImages) {
+      sanitized.productImages = sanitizedProductImages;
+    } else {
+      delete sanitized.productImages;
+    }
 
     if (sanitizedVariantStocks) {
       sanitized.variantStocks = sanitizedVariantStocks;
@@ -1262,6 +1271,62 @@ export async function fetchProductsFromFirestore(): Promise<Product[] | null> {
   return null;
 }
 
+/**
+ * Fetches a single product directly from Firestore for reliable /product/:id deep links & page refresh.
+ * Checks /products/{productId} first, then falls back to /settings/products_catalog.
+ */
+export async function fetchSingleProductFromFirestore(
+  productId: string
+): Promise<{ status: 'found'; product: Product } | { status: 'not_found' } | { status: 'error'; error: string }> {
+  const cleanId = (productId || '').trim();
+  if (!cleanId || cleanId.length > 128 || cleanId.includes('/') || cleanId.includes('..')) {
+    return { status: 'not_found' };
+  }
+
+  let readError: string | null = null;
+
+  try {
+    const snap = await getDoc(doc(db, 'products', cleanId));
+    recordDatabaseRead();
+    if (snap.exists()) {
+      const data = snap.data();
+      if (data && data.deleted !== true) {
+        const sanitized = sanitizeProductRecords([{ ...data, id: data.id || snap.id }]);
+        if (sanitized.length > 0) {
+          return { status: 'found', product: sanitized[0] };
+        }
+      } else {
+        return { status: 'not_found' };
+      }
+    }
+  } catch (err: any) {
+    readError = err?.message || 'Firestore product read error';
+    recordDatabaseError(err);
+  }
+
+  // Fallback to catalog document (also matches slug if used)
+  try {
+    const catalog = await fetchProductsFromFirestore();
+    if (catalog) {
+      const matched = catalog.find(
+        p => p.id === cleanId || (p.slug && p.slug.toLowerCase() === cleanId.toLowerCase())
+      );
+      if (matched) {
+        return { status: 'found', product: matched };
+      }
+      return { status: 'not_found' };
+    }
+  } catch (err: any) {
+    readError = err?.message || readError || 'Firestore catalog read error';
+    recordDatabaseError(err);
+  }
+
+  if (readError) {
+    return { status: 'error', error: readError };
+  }
+  return { status: 'not_found' };
+}
+
 export function subscribeToProducts(onUpdate: (products: Product[]) => void): Unsubscribe {
   const docRef = doc(db, 'settings', 'products_catalog');
   return onSnapshot(
@@ -1287,7 +1352,8 @@ export function subscribeToProducts(onUpdate: (products: Product[]) => void): Un
  */
 export async function executeAtomicOrderCheckout(
   order: Order,
-  adminUserEmail = MASTER_SUPER_ADMIN_EMAIL
+  adminUserEmail = MASTER_SUPER_ADMIN_EMAIL,
+  deliveryOption?: 'inside' | 'outside' | 'chattogram'
 ): Promise<{ success: boolean; order?: Order; error?: string }> {
   if (!order || typeof order !== 'object') {
     return { success: false, error: 'অর্ডারের তথ্য পাওয়া যায়নি।' };
@@ -1311,7 +1377,12 @@ export async function executeAtomicOrderCheckout(
     if (!ci.product || !ci.product.id) {
       return { success: false, error: 'অর্ডারে অন্তর্ভুক্ত পণ্যের তথ্য অসম্পূর্ণ।' };
     }
-    if (typeof ci.quantity !== 'number' || ci.quantity <= 0 || isNaN(ci.quantity)) {
+    if (
+      typeof ci.quantity !== 'number' ||
+      !Number.isInteger(ci.quantity) ||
+      ci.quantity <= 0 ||
+      isNaN(ci.quantity)
+    ) {
       return {
         success: false,
         error: `"${ci.product.nameBn || ci.product.name}": পণ্যের পরিমাণ সঠিক নয়।`,
@@ -1319,48 +1390,170 @@ export async function executeAtomicOrderCheckout(
     }
   }
 
+  // Helper to verify live catalog prices, stock, unpublished flags, coupons, and delivery fee
+  const buildAuthoritativeOrder = (
+    baseOrder: Order,
+    dbProducts: Product[],
+    dbCoupons: Coupon[],
+    dbDelivery: DeliverySettings | null
+  ): { ok: true; order: Order } | { ok: false; error: string } => {
+    const errors: string[] = [];
+    const verifiedItems = [];
+
+    for (const cartItem of baseOrder.items) {
+      const liveProduct = dbProducts.find(p => p.id === cartItem.product.id);
+      if (!liveProduct) {
+        errors.push(`"${cartItem.product.nameBn || cartItem.product.name}" (পণ্যটি আর তালিকায় নেই)`);
+        continue;
+      }
+      if (liveProduct.isPublished === false) {
+        errors.push(`"${liveProduct.nameBn || liveProduct.name}" (বর্তমানে বিক্রয়ের জন্য উপলব্ধ নয়)`);
+        continue;
+      }
+      const available = getAvailableStock(
+        liveProduct,
+        cartItem.selectedColor,
+        cartItem.selectedSize
+      );
+      if (available < cartItem.quantity) {
+        const variantDesc = [cartItem.selectedColor, cartItem.selectedSize]
+          .filter(Boolean)
+          .join(' / ');
+        const variantText = variantDesc ? ` (${variantDesc})` : '';
+        errors.push(
+          `"${liveProduct.nameBn || liveProduct.name}"${variantText}: বর্তমানে মাত্র ${available}টি অবশিষ্ট আছে, কিন্তু ${cartItem.quantity}টি চাওয়া হয়েছে`
+        );
+        continue;
+      }
+      const authoritativePrice = Math.max(0, Number(liveProduct.price) || 0);
+      verifiedItems.push({
+        ...cartItem,
+        product: cleanFirestorePayload({ ...liveProduct, price: authoritativePrice }) as Product,
+      });
+    }
+
+    if (errors.length > 0) {
+      return { ok: false, error: errors.join(' • ') };
+    }
+
+    const subtotal = verifiedItems.reduce(
+      (sum, item) => sum + (Number(item.product.price) || 0) * item.quantity,
+      0
+    );
+
+    let appliedCouponCode: string | undefined = undefined;
+    let discount = 0;
+    if (baseOrder.couponCode && baseOrder.couponCode.trim()) {
+      const normalizedCode = normalizeCouponCode(baseOrder.couponCode);
+      const matchedCoupon = dbCoupons.find(
+        c => c.code && normalizeCouponCode(c.code) === normalizedCode
+      );
+      if (matchedCoupon) {
+        const validationItems: CouponValidationItem[] = verifiedItems.map(vi => ({
+          productId: vi.product.id,
+          category: vi.product.category,
+          price: Number(vi.product.price) || 0,
+          quantity: vi.quantity,
+        }));
+        const customerKey = (baseOrder.customerUid || baseOrder.phone || '').trim();
+        const couponCheck = validateCoupon(matchedCoupon, subtotal, {
+          items: validationItems,
+          customerKey,
+        });
+        if (couponCheck.valid && couponCheck.discount > 0) {
+          discount = couponCheck.discount;
+          appliedCouponCode = matchedCoupon.code;
+        } else {
+          return { ok: false, error: couponCheck.message };
+        }
+      } else {
+        return { ok: false, error: 'দুঃখিত, এই কুপন কোডটি সঠিক নয় বা বর্তমানে কার্যকর নেই।' };
+      }
+    }
+
+    const deliveryFee = calculateDeliveryFee(
+      subtotal,
+      baseOrder.address.district,
+      deliveryOption,
+      dbDelivery,
+      verifiedItems.length
+    );
+
+    const totalAmount = Math.max(0, subtotal - discount + deliveryFee);
+
+    // Manual personal mobile-banking Send Money stays Pending until admin verifies TrxID
+    const isManualPersonalPayment =
+      baseOrder.paymentMethod !== 'cod' && baseOrder.paymentDetails?.accountType === 'Personal';
+    const paymentStatus: 'Pending' | 'Paid' =
+      baseOrder.paymentMethod === 'cod' || isManualPersonalPayment
+        ? 'Pending'
+        : baseOrder.paymentStatus === 'Paid'
+        ? 'Paid'
+        : 'Pending';
+
+    return {
+      ok: true,
+      order: {
+        ...baseOrder,
+        items: verifiedItems,
+        subtotal,
+        discount,
+        couponCode: appliedCouponCode,
+        deliveryFee,
+        totalAmount,
+        paymentStatus,
+      },
+    };
+  };
+
   const isStaffSession = await isCurrentUserVerifiedStaff();
 
   // Customer / Guest direct checkout path (compatible with least-privilege rules)
   if (!isStaffSession) {
     try {
-      const catalogSnap = await getDoc(doc(db, 'settings', 'products_catalog'));
+      const [catalogSnap, deliverySnap] = await Promise.all([
+        getDoc(doc(db, 'settings', 'products_catalog')),
+        getDoc(doc(db, 'settings', 'delivery')).catch(() => null),
+      ]);
       recordDatabaseRead();
+
       const dbProducts: Product[] =
         catalogSnap.exists() && Array.isArray(catalogSnap.data()?.items)
           ? sanitizeProductRecords(catalogSnap.data()!.items)
-          : sanitizeProductRecords(INITIAL_PRODUCTS);
+          : [];
 
-      const outOfStockErrors: string[] = [];
-      for (const cartItem of order.items) {
-        const liveProduct = dbProducts.find(p => p.id === cartItem.product.id);
-        if (!liveProduct) {
-          outOfStockErrors.push(`"${cartItem.product.name}" (পণ্যটি আর তালিকায় নেই)`);
-          continue;
-        }
-        const available = getAvailableStock(
-          liveProduct,
-          cartItem.selectedColor,
-          cartItem.selectedSize
-        );
-        if (available < cartItem.quantity) {
-          const variantDesc = [cartItem.selectedColor, cartItem.selectedSize]
-            .filter(Boolean)
-            .join(' / ');
-          const variantText = variantDesc ? ` (${variantDesc})` : '';
-          outOfStockErrors.push(
-            `"${liveProduct.nameBn || liveProduct.name}"${variantText}: বর্তমানে মাত্র ${available}টি অবশিষ্ট আছে, কিন্তু ${cartItem.quantity}টি চাওয়া হয়েছে`
-          );
+      if (dbProducts.length === 0) {
+        return {
+          success: false,
+          error: 'বর্তমানে স্টোরে কোনো পণ্য ক্যাটালগ পাওয়া যায়নি। অনুগ্রহ করে পরে আবার চেষ্টা করুন।',
+        };
+      }
+
+      // Private exact-code single coupon lookup (never lists all coupons!)
+      let dbCoupons: Coupon[] = [];
+      if (order.couponCode && order.couponCode.trim()) {
+        const exactCode = normalizeCouponCode(order.couponCode);
+        if (exactCode) {
+          const singleCouponSnap = await getDoc(doc(db, 'coupons', exactCode)).catch(() => null);
+          if (singleCouponSnap && singleCouponSnap.exists()) {
+            dbCoupons = [singleCouponSnap.data() as Coupon];
+          }
         }
       }
 
-      if (outOfStockErrors.length > 0) {
-        return { success: false, error: outOfStockErrors.join(' • ') };
+      const dbDelivery: DeliverySettings | null =
+        deliverySnap && deliverySnap.exists()
+          ? (deliverySnap.data() as DeliverySettings)
+          : null;
+
+      const verified = buildAuthoritativeOrder(order, dbProducts, dbCoupons, dbDelivery);
+      if (!verified.ok) {
+        return { success: false, error: verified.error };
       }
 
       const authUid = auth.currentUser?.uid || '';
       const cleanOrderDoc = cleanFirestorePayload({
-        ...order,
+        ...verified.order,
         customerUid: authUid || order.customerUid || '',
         status: 'Pending' as const,
         syncedAt: new Date().toISOString(),
@@ -1390,6 +1583,12 @@ export async function executeAtomicOrderCheckout(
       const ordersDataRef = doc(db, 'settings', 'orders_data');
       const ordersDataSnap = await transaction.get(ordersDataRef);
 
+      const couponsRef = doc(db, 'settings', 'coupons');
+      const couponsSnap = await transaction.get(couponsRef);
+
+      const deliveryRef = doc(db, 'settings', 'delivery');
+      const deliverySnap = await transaction.get(deliveryRef);
+
       if (existingOrderSnap.exists()) {
         return {
           success: true,
@@ -1400,41 +1599,30 @@ export async function executeAtomicOrderCheckout(
       const dbProducts: Product[] =
         catalogSnap.exists() && Array.isArray(catalogSnap.data()?.items)
           ? sanitizeProductRecords(catalogSnap.data()!.items)
-          : sanitizeProductRecords(INITIAL_PRODUCTS);
+          : [];
 
       if (dbProducts.length === 0) {
         throw new Error('DATABASE_CATALOG_EMPTY');
       }
 
-      const outOfStockErrors: string[] = [];
-      for (const cartItem of order.items) {
-        const liveProduct = dbProducts.find(p => p.id === cartItem.product.id);
-        if (!liveProduct) {
-          outOfStockErrors.push(`"${cartItem.product.name}" (পণ্যটি আর তালিকায় নেই)`);
-          continue;
-        }
-        const available = getAvailableStock(
-          liveProduct,
-          cartItem.selectedColor,
-          cartItem.selectedSize
-        );
-        if (available < cartItem.quantity) {
-          const variantDesc = [cartItem.selectedColor, cartItem.selectedSize]
-            .filter(Boolean)
-            .join(' / ');
-          const variantText = variantDesc ? ` (${variantDesc})` : '';
-          outOfStockErrors.push(
-            `"${liveProduct.nameBn || liveProduct.name}"${variantText}: বর্তমানে মাত্র ${available}টি অবশিষ্ট আছে, কিন্তু ${cartItem.quantity}টি চাওয়া হয়েছে`
-          );
-        }
+      const dbCoupons: Coupon[] =
+        couponsSnap.exists() && Array.isArray(couponsSnap.data()?.items)
+          ? (couponsSnap.data()!.items as Coupon[])
+          : [];
+
+      const dbDelivery: DeliverySettings | null = deliverySnap.exists()
+        ? (deliverySnap.data() as DeliverySettings)
+        : null;
+
+      const verified = buildAuthoritativeOrder(order, dbProducts, dbCoupons, dbDelivery);
+      if (!verified.ok) {
+        throw new Error(`INSUFFICIENT_STOCK: ${verified.error}`);
       }
 
-      if (outOfStockErrors.length > 0) {
-        throw new Error(`INSUFFICIENT_STOCK: ${outOfStockErrors.join(' • ')}`);
-      }
+      const authoritativeOrder = verified.order;
 
       const updatedProducts = dbProducts.map(p => {
-        const itemsForProduct = order.items.filter(ci => ci.product.id === p.id);
+        const itemsForProduct = authoritativeOrder.items.filter(ci => ci.product.id === p.id);
         if (itemsForProduct.length === 0) {
           return cleanFirestorePayload(p);
         }
@@ -1478,13 +1666,13 @@ export async function executeAtomicOrderCheckout(
         cleanFirestorePayload({
           items: cleanUpdatedProducts,
           updatedAt: new Date().toISOString(),
-          updatedBy: `Checkout #${order.id}`,
+          updatedBy: `Checkout #${authoritativeOrder.id}`,
           projectId: FIREBASE_PROJECT_INFO.projectId,
         }),
         { merge: true }
       );
 
-      for (const item of order.items) {
+      for (const item of authoritativeOrder.items) {
         const updatedP = cleanUpdatedProducts.find(p => p.id === item.product.id);
         if (updatedP) {
           transaction.set(doc(db, 'products', updatedP.id), cleanFirestorePayload(updatedP), {
@@ -1494,7 +1682,7 @@ export async function executeAtomicOrderCheckout(
       }
 
       const cleanOrderDoc = cleanFirestorePayload({
-        ...order,
+        ...authoritativeOrder,
         syncedAt: new Date().toISOString(),
       });
       transaction.set(orderDocRef, cleanOrderDoc);
@@ -1504,12 +1692,50 @@ export async function executeAtomicOrderCheckout(
           ? ordersDataSnap.data()!.items
           : [];
 
+      // Persist coupon usage increment when an order uses a valid coupon
+      if (authoritativeOrder.couponCode && authoritativeOrder.discount > 0 && dbCoupons.length > 0) {
+        const usedCode = normalizeCouponCode(authoritativeOrder.couponCode);
+        const customerKey = (authoritativeOrder.customerUid || authoritativeOrder.phone || '').trim();
+        const updatedCoupons = dbCoupons.map(c => {
+          if (normalizeCouponCode(c.code) !== usedCode) return cleanFirestorePayload(c);
+          const nextUsageCount = (Number(c.usageCount) || 0) + 1;
+          const nextCustomerUsage = { ...(c.customerUsage || {}) };
+          if (customerKey) {
+            nextCustomerUsage[customerKey] = (Number(nextCustomerUsage[customerKey]) || 0) + 1;
+          }
+          const updatedCoupon: Coupon = {
+            ...c,
+            code: usedCode,
+            usageCount: nextUsageCount,
+            customerUsage: Object.keys(nextCustomerUsage).length > 0 ? nextCustomerUsage : undefined,
+            updatedAt: new Date().toISOString(),
+          };
+          transaction.set(
+            doc(db, 'coupons', usedCode),
+            cleanFirestorePayload(updatedCoupon),
+            { merge: true }
+          );
+          return cleanFirestorePayload(updatedCoupon);
+        });
+        transaction.set(
+          couponsRef,
+          cleanFirestorePayload({
+            items: updatedCoupons,
+            updatedAt: new Date().toISOString(),
+            updatedBy: `Checkout #${authoritativeOrder.id}`,
+          }),
+          { merge: true }
+        );
+      }
+
       transaction.set(
         ordersDataRef,
         cleanFirestorePayload({
           items: [
             cleanOrderDoc,
-            ...existingOrders.filter(o => o.id !== order.id).map(o => cleanFirestorePayload(o)),
+            ...existingOrders
+              .filter(o => o.id !== authoritativeOrder.id)
+              .map(o => cleanFirestorePayload(o)),
           ],
           updatedAt: new Date().toISOString(),
           updatedBy: adminUserEmail,
@@ -1697,30 +1923,167 @@ export async function fetchBundlesFromFirestore(): Promise<BundleOffer[] | null>
 }
 
 /**
- * Coupons persistence
+ * Coupons persistence (Private: settings/coupons is Staff-only; /coupons/{CODE} allows exact-code get only)
  */
 export async function saveCouponsToFirestore(
   coupons: Coupon[],
-  adminUserEmail = MASTER_SUPER_ADMIN_EMAIL
+  adminUserEmail = MASTER_SUPER_ADMIN_EMAIL,
+  deletedCodes: string[] = []
 ): Promise<FirestoreWriteResult> {
   const path = 'settings/coupons';
   try {
     await ensureAdminFirebaseAuthSession(adminUserEmail);
+    const normalizedCoupons = coupons
+      .map(c =>
+        cleanFirestorePayload({
+          ...c,
+          code: normalizeCouponCode(c.code),
+          updatedAt: new Date().toISOString(),
+          updatedBy: adminUserEmail,
+        })
+      )
+      .filter(c => Boolean(c.code));
+
     const docRef = doc(db, 'settings', 'coupons');
     await setDoc(
       docRef,
       cleanFirestorePayload({
-        items: coupons,
+        items: normalizedCoupons,
         updatedAt: new Date().toISOString(),
         updatedBy: adminUserEmail,
         projectId: FIREBASE_PROJECT_INFO.projectId,
       }),
       { merge: true }
     );
+
+    // Mirror each coupon to /coupons/{UPPERCASE_CODE} for private exact-code lookup
+    await Promise.all(
+      normalizedCoupons.map(c =>
+        setDoc(doc(db, 'coupons', c.code), cleanFirestorePayload(c), { merge: true })
+      )
+    );
+
+    // Delete removed coupon docs from /coupons/{CODE}
+    if (deletedCodes.length > 0) {
+      await Promise.all(
+        deletedCodes
+          .map(code => normalizeCouponCode(code))
+          .filter(Boolean)
+          .map(code => deleteDoc(doc(db, 'coupons', code)).catch(() => undefined))
+      );
+    }
+
     recordDatabaseWrite();
     return { success: true };
   } catch (err: any) {
     return logFirestoreOperationError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function validateCouponOnline(
+  rawCode: string,
+  subtotal: number,
+  options?: {
+    items?: CouponValidationItem[];
+    customerKey?: string;
+  }
+): Promise<{
+  valid: boolean;
+  discount: number;
+  message: string;
+  messageEn: string;
+  coupon: Coupon | null;
+}> {
+  const code = normalizeCouponCode(rawCode);
+  if (!code) {
+    return {
+      valid: false,
+      discount: 0,
+      message: 'অনুগ্রহ করে একটি সঠিক কুপন কোড লিখুন।',
+      messageEn: 'Please enter a valid coupon code.',
+      coupon: null,
+    };
+  }
+
+  // Primary path: trusted server-side validation API (/api/coupons/validate)
+  try {
+    const res = await fetch('/api/coupons/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code,
+        subtotal,
+        items: options?.items,
+        customerKey: options?.customerKey,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        valid?: boolean;
+        discount?: number;
+        message?: string;
+        messageEn?: string;
+        coupon?: Coupon | null;
+      };
+      if (typeof data?.valid === 'boolean') {
+        return {
+          valid: data.valid,
+          discount: Number(data.discount) || 0,
+          message: data.message || (data.valid ? 'কুপন প্রযোজ্য হয়েছে।' : 'কুপনটি সঠিক নয়।'),
+          messageEn: data.messageEn || (data.valid ? 'Coupon applied.' : 'Invalid coupon.'),
+          coupon: data.coupon || null,
+        };
+      }
+    }
+  } catch {
+    // Fallback strictly to single exact-code Firestore doc lookup (NEVER list!)
+  }
+
+  try {
+    const singleSnap = await getDoc(doc(db, 'coupons', code));
+    recordDatabaseRead();
+    if (!singleSnap.exists()) {
+      return {
+        valid: false,
+        discount: 0,
+        message: 'দুঃখিত, এই কুপন কোডটি সঠিক নয়।',
+        messageEn: 'Sorry, this coupon code is invalid.',
+        coupon: null,
+      };
+    }
+    const coupon = singleSnap.data() as Coupon;
+    const check = validateCoupon(coupon, subtotal, options);
+    return {
+      valid: check.valid,
+      discount: check.discount,
+      message: check.message,
+      messageEn: check.messageEn,
+      coupon: check.valid
+        ? {
+            code: coupon.code,
+            discountType: coupon.discountType,
+            discountValue: coupon.discountValue,
+            minPurchase: coupon.minPurchase,
+            maxDiscount: coupon.maxDiscount,
+            startDate: coupon.startDate,
+            expiryDate: coupon.expiryDate,
+            applicableProductIds: coupon.applicableProductIds,
+            applicableCategories: coupon.applicableCategories,
+            description: coupon.description,
+            descriptionBn: coupon.descriptionBn,
+            active: coupon.active,
+          }
+        : null,
+    };
+  } catch (err) {
+    recordDatabaseError(err);
+    return {
+      valid: false,
+      discount: 0,
+      message: 'কুপন যাচাই করতে সমস্যা হচ্ছে। একটু পরে আবার চেষ্টা করুন।',
+      messageEn: 'Could not verify coupon right now. Please try again.',
+      coupon: null,
+    };
   }
 }
 
@@ -1730,6 +2093,52 @@ export async function fetchCouponsFromFirestore(): Promise<Coupon[] | null> {
     return res.data!.items;
   }
   return null;
+}
+
+/**
+ * Immutable Order Audit Logs & Super Admin Soft/Permanent Delete
+ */
+export async function saveOrderAuditLogToFirestore(
+  entry: OrderAuditLogEntry,
+  adminUserEmail = MASTER_SUPER_ADMIN_EMAIL
+): Promise<FirestoreWriteResult> {
+  const path = `order_audit_logs/${entry.id}`;
+  try {
+    await ensureAdminFirebaseAuthSession(adminUserEmail);
+    await setDoc(doc(db, 'order_audit_logs', entry.id), cleanFirestorePayload(entry));
+    recordDatabaseWrite();
+    return { success: true };
+  } catch (err: any) {
+    return logFirestoreOperationError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchOrderAuditLogsFromFirestore(): Promise<OrderAuditLogEntry[]> {
+  try {
+    const snap = await getDocs(collection(db, 'order_audit_logs'));
+    recordDatabaseRead();
+    return snap.docs
+      .map(d => d.data() as OrderAuditLogEntry)
+      .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+  } catch (err) {
+    recordDatabaseError(err);
+    return [];
+  }
+}
+
+export async function deleteOrderDocPermanentlyFromFirestore(
+  orderId: string,
+  adminUserEmail = MASTER_SUPER_ADMIN_EMAIL
+): Promise<FirestoreWriteResult> {
+  const path = `orders/${orderId}`;
+  try {
+    await ensureAdminFirebaseAuthSession(adminUserEmail);
+    await deleteDoc(doc(db, 'orders', orderId));
+    recordDatabaseWrite();
+    return { success: true };
+  } catch (err: any) {
+    return logFirestoreOperationError(err, OperationType.DELETE, path);
+  }
 }
 
 export function subscribeToCoupons(onUpdate: (coupons: Coupon[]) => void): Unsubscribe {

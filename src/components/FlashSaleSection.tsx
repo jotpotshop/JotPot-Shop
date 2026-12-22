@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Clock, ArrowRight } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { ProductCard } from './ProductCard';
+import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 
 export const FlashSaleSection: React.FC = () => {
-  const { products, t, setSelectedCategory } = useShop();
+  const { products, t } = useShop();
 
   const [timeLeft, setTimeLeft] = useState({
     hours: 8,
@@ -75,13 +76,18 @@ export const FlashSaleSection: React.FC = () => {
 
       {/* View All Deals */}
       <div className="mt-6 text-center">
-        <button
-          onClick={() => setSelectedCategory('deals-offers')}
+        <a
+          href={buildCategoryUrl('deals-offers')}
+          onClick={e => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+            e.preventDefault();
+            navigateTo(buildCategoryUrl('deals-offers'));
+          }}
           className="inline-flex items-center space-x-2 text-xs font-semibold text-[#111827] hover:text-[#881337] bg-[#faf9f7] hover:bg-gray-100 px-5 py-2.5 min-h-[40px] rounded-xl border border-[#e6e3dd] transition-colors cursor-pointer"
         >
           <span>{t('সব বিশেষ অফার দেখুন', 'View All Deals')}</span>
           <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        </a>
       </div>
     </section>
   );

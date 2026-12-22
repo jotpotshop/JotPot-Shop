@@ -1,11 +1,15 @@
 import { handleSteadfastRequest, SteadfastEnv } from '../src/server/steadfastHandler';
 import { handleAiChatRequest, AiChatEnv } from '../src/server/aiChatHandler';
 import { handleStorageRequest, StorageEnv } from '../src/server/storageHandler';
+import { handleCouponRequest, CouponHandlerEnv } from '../src/server/couponHandler';
 
 export default {
   async fetch(
     request: Request,
-    env: SteadfastEnv & AiChatEnv & StorageEnv & { ASSETS?: { fetch: (req: Request) => Promise<Response> } },
+    env: SteadfastEnv &
+      AiChatEnv &
+      StorageEnv &
+      CouponHandlerEnv & { ASSETS?: { fetch: (req: Request) => Promise<Response> } },
     _ctx: any
   ) {
     const url = new URL(request.url);
@@ -13,6 +17,11 @@ export default {
     // Route Cloudflare R2 Storage API requests
     if (url.pathname.startsWith('/api/storage')) {
       return handleStorageRequest(request, env);
+    }
+
+    // Route Private Coupon Validation API requests
+    if (url.pathname.startsWith('/api/coupons')) {
+      return handleCouponRequest(request, env);
     }
 
     // Route AI Chat API requests
@@ -28,12 +37,15 @@ export default {
     // Fall back to Cloudflare Static Assets (dist)
     if (env.ASSETS) {
       const response = await env.ASSETS.fetch(request);
-      // SPA Fallback: If asset not found on a page navigation route (e.g. /bondhame), serve index.html with 200
+      // SPA Fallback: Serve index.html with 200 for page navigation routes (/product/:id, /category/:id, /bondhame, etc.)
+      const accept = request.headers.get('accept') || '';
+      const isStaticAsset = /\.(js|mjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|json|xml|txt)$/i.test(url.pathname);
       if (
         response.status === 404 &&
         request.method === 'GET' &&
         !url.pathname.startsWith('/api') &&
-        !url.pathname.includes('.')
+        !isStaticAsset &&
+        (!url.pathname.includes('.') || accept.includes('text/html'))
       ) {
         const indexUrl = new URL('/', request.url);
         return env.ASSETS.fetch(new Request(indexUrl.toString(), request));

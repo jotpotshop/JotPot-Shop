@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Order } from '../types';
+import { isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
 
 export const OrderTrackingModal: React.FC = () => {
   const {
@@ -28,6 +29,7 @@ export const OrderTrackingModal: React.FC = () => {
     trackingOrderId,
     setTrackingOrderId,
     setSelectedOrderForInvoice,
+    websiteSettings,
     t,
     formatPrice,
     language,
@@ -128,7 +130,7 @@ export const OrderTrackingModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-auto border border-[#e6e3dd] flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#e6e3dd] flex items-center justify-between bg-[#faf9f7]">
           <div className="flex items-center gap-3">
@@ -410,10 +412,21 @@ export const OrderTrackingModal: React.FC = () => {
                   <div className="bg-white p-4 rounded-xl border border-[#e6e3dd] flex flex-wrap items-center justify-between gap-2 text-xs text-[#111827]">
                     <div className="flex items-center gap-2">
                       <Phone className="w-4 h-4 text-[#881337] shrink-0" />
-                      <span>
-                        {t('ডেলিভারি সহায়তা হটলাইন:', 'Delivery helpline:')}{' '}
-                        <strong className="font-mono tabular-nums">01800-JOTPOT</strong>
-                      </span>
+                      {websiteSettings.hotline && isValidCustomerPhone(websiteSettings.hotline) ? (
+                        <span>
+                          {t('ডেলিভারি সহায়তা হটলাইন:', 'Delivery helpline:')}{' '}
+                          <a
+                            href={`tel:${sanitizePhoneForDialer(websiteSettings.hotline)}`}
+                            className="font-mono font-bold tabular-nums hover:underline"
+                          >
+                            {websiteSettings.hotline}
+                          </a>
+                        </span>
+                      ) : (
+                        <span>
+                          {t('ডেলিভারি সহায়তা প্রয়োজন হলে আমাদের সহায়তা কেন্দ্রে যোগাযোগ করুন।', 'Contact our Help Center for delivery assistance.')}
+                        </span>
+                      )}
                     </div>
                     <button
                       onClick={() => setActiveModal('support')}
