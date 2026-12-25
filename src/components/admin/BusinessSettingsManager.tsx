@@ -44,8 +44,10 @@ import { HeroBannerFrame } from '../HeroBannerFrame';
 import {
   BannerAspectInfo,
   evaluateBannerAspect,
+  probeImageLoadable,
   readImageFileDimensions,
 } from '../../utils/banner';
+import { getEffectiveFreeDeliveryThreshold } from '../../utils/cart';
 
 export type SettingsSection =
   | 'general'
@@ -104,7 +106,38 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
 
   const [saveToast, setSaveToast] = useState(false);
   const [isSavingBranding, setIsSavingBranding] = useState(false);
+  const [isSavingDelivery, setIsSavingDelivery] = useState(false);
+  const [deliveryStatusMsg, setDeliveryStatusMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [deliveryDirty, setDeliveryDirty] = useState(false);
+  const [draftDelivery, setDraftDelivery] = useState(() => ({
+    ...deliverySettings,
+    freeDeliveryEnabled:
+      typeof deliverySettings.freeDeliveryEnabled === 'boolean'
+        ? deliverySettings.freeDeliveryEnabled
+        : (Number(deliverySettings.freeDeliveryThreshold) || 0) > 0,
+  }));
   const [checkingFirebase, setCheckingFirebase] = useState(false);
+
+  // Sync draft delivery settings from Firestore unless user has unsaved local edits
+  useEffect(() => {
+    if (deliveryDirty) return;
+    setDraftDelivery({
+      ...deliverySettings,
+      freeDeliveryEnabled:
+        typeof deliverySettings.freeDeliveryEnabled === 'boolean'
+          ? deliverySettings.freeDeliveryEnabled
+          : (Number(deliverySettings.freeDeliveryThreshold) || 0) > 0,
+    });
+  }, [deliverySettings, deliveryDirty]);
+
+  const patchDraftDelivery = (patch: Partial<typeof draftDelivery>) => {
+    setDeliveryDirty(true);
+    setDeliveryStatusMsg(null);
+    setDraftDelivery(prev => ({ ...prev, ...patch }));
+  };
 
   // Logo upload state & refs
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -206,23 +239,25 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
       const res = await uploadHeroBannerImage(file, String(bannerId));
       const target = heroBanners.find(b => b.id === bannerId);
       if (target) {
-        const previousImage = target.image;
+        const probe = await probeImageLoadable(res.downloadUrl, 8000);
+        if (!probe.ok) {
+          throw new Error(
+            'আপলোড করা ব্যানার ছবির URL ব্রাউজারে লোড হয়নি। তাই পুরোনো ব্যানার অক্ষত রাখা হয়েছে — দয়া করে আবার চেষ্টা করুন।'
+          );
+        }
+        const verifiedAspect = evaluateBannerAspect(probe.width, probe.height) || aspectInfo;
         const saveRes = await updateHeroBanner({
           ...target,
           image: res.downloadUrl,
           imageStoragePath: res.storagePath,
         });
         if (!saveRes.success) {
-          cleanupUnusedR2Asset(res.downloadUrl, []).catch(() => {});
           throw new Error(saveRes.error || 'হিরো ব্যানার Firebase-এ সংরক্ষণ করা যায়নি।');
         }
-        if (previousImage && previousImage !== res.downloadUrl) {
-          cleanupUnusedR2Asset(previousImage, [res.downloadUrl]).catch(() => {});
-        }
-        if (aspectInfo) {
+        if (verifiedAspect) {
           setBannerAspectMap(prev => ({
             ...prev,
-            [String(target.id)]: aspectInfo,
+            [String(target.id)]: verifiedAspect,
           }));
         }
         const ratioNote =
@@ -490,9 +525,75 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
   };
 
   const handleSaveDelivery = async () => {
-    const res = await updateDeliverySettings(deliverySettings);
-    if (res.success) showSaveSuccess();
-    else showSaveError(res.error);
+    if (currentRole !== 'SUPER_ADMIN') {
+      const msg = 'অনুমতি নেই: শুধুমাত্র Super Admin ডেলিভারি চার্জ ও ফ্রি ডেলিভারি সেটিংস পরিবর্তন করতে পারবেন।';
+      setDeliveryStatusMsg({ type: 'error', text: msg });
+      showSaveError(msg);
+      return;
+    }
+    const chattogramFee = Number(draftDelivery.chattogramFee);
+    const outsideFee = Number(
+      draftDelivery.outsideChattogramFee ?? draftDelivery.outsideDhakaFee
+    );
+    const rawThreshold = Number(draftDelivery.freeDeliveryThreshold);
+    const freeEnabled = Boolean(draftDelivery.freeDeliveryEnabled);
+
+    if (!Number.isFinite(chattogramFee) || chattogramFee < 0) {
+      const msg = 'সঠিক চট্টগ্রাম ডেলিভারি চার্জ (০ বা তার বেশি) দিন।';
+      setDeliveryStatusMsg({ type: 'error', text: msg });
+      showSaveError(msg);
+      return;
+    }
+    if (!Number.isFinite(outsideFee) || outsideFee < 0) {
+      const msg = 'সঠিক চট্টগ্রামের বাইরের ডেলিভারি চার্জ (০ বা তার বেশি) দিন।';
+      setDeliveryStatusMsg({ type: 'error', text: msg });
+      showSaveError(msg);
+      return;
+    }
+    if (!Number.isFinite(rawThreshold) || rawThreshold < 0) {
+      const msg = 'ফ্রি ডেলিভারির ন্যূনতম অর্ডার পরিমাণ ০ বা তার বেশি হতে হবে।';
+      setDeliveryStatusMsg({ type: 'error', text: msg });
+      showSaveError(msg);
+      return;
+    }
+
+    const sanitizedThreshold = Math.round(rawThreshold);
+    const effectiveEnabled = freeEnabled && sanitizedThreshold > 0;
+
+    setIsSavingDelivery(true);
+    setDeliveryStatusMsg(null);
+    try {
+      const payload = {
+        ...draftDelivery,
+        chattogramFee: Math.round(chattogramFee),
+        outsideDhakaFee: Math.round(outsideFee),
+        outsideChattogramFee: Math.round(outsideFee),
+        freeDeliveryEnabled: effectiveEnabled,
+        freeDeliveryThreshold: sanitizedThreshold,
+        outsideChattogramDays:
+          draftDelivery.outsideChattogramDays || draftDelivery.outsideDhakaDays || '',
+      };
+      const res = await updateDeliverySettings(payload);
+      if (res.success) {
+        setDraftDelivery(payload);
+        setDeliveryDirty(false);
+        const savedText = effectiveEnabled
+          ? `ডেলিভারি সেটিংস সংরক্ষিত হয়েছে। এখন ৳${sanitizedThreshold.toLocaleString('en-US')}+ অর্ডারে ফ্রি ডেলিভারি চালু।`
+          : 'ডেলিভারি সেটিংস সংরক্ষিত হয়েছে। ন্যূনতম অর্ডারের ফ্রি ডেলিভারি বর্তমানে বন্ধ আছে।';
+        setDeliveryStatusMsg({ type: 'success', text: savedText });
+        showSaveSuccess();
+      } else {
+        const errText = res.error || 'ডেলিভারি সেটিংস সংরক্ষণে সমস্যা হয়েছে।';
+        setDeliveryStatusMsg({ type: 'error', text: errText });
+        showSaveError(errText);
+      }
+    } catch (err: any) {
+      const errText = err?.message || 'ডেলিভারি সেটিংস সংরক্ষণে সমস্যা হয়েছে।';
+      setDeliveryStatusMsg({ type: 'error', text: errText });
+      showSaveError(errText);
+    } finally {
+      setIsSavingDelivery(false);
+    }
   };
 
   const handleSavePayment = async () => {
@@ -1308,65 +1409,196 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e6e3dd]">
             <div>
               <h3 className="font-bold text-base text-[#111827]">
-                {t('ডেলিভারি চার্জ ও ফ্রি ডেলিভারি সীমা', 'Delivery Charges & Rules')}
+                {t('ডেলিভারি চার্জ (চট্টগ্রাম ও অন্যান্য জেলা)', 'Delivery Charges (Chattogram & Outside)')}
               </h3>
-              <p className="text-gray-600 text-xs leading-relaxed">ঢাকার ভেতরে ও বাইরে চার্জ, এক্সপ্রেস ডেলিভারি ও ফ্রি থ্রেশহোল্ড</p>
+              <p className="text-gray-600 text-xs leading-relaxed">
+                {t(
+                  'চেকআউটে জেলা অনুযায়ী নিচের দুটি রেট স্বয়ংক্রিয়ভাবে ব্যবহৃত হবে (শুধু Super Admin পরিবর্তন করতে পারবেন)',
+                  'Checkout automatically applies these two district-based rates (Super Admin editable)'
+                )}
+              </p>
             </div>
             <button
+              type="button"
               onClick={handleSaveDelivery}
-              className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-bold px-4 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors shrink-0"
+              disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+              className="bg-[#15803d] hover:bg-[#166534] disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold px-4 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors shrink-0"
             >
               <Save className="w-4 h-4" />
-              <span>{t('সেভ করুন', 'Save Delivery Rates')}</span>
+              <span>
+                {isSavingDelivery
+                  ? t('সেভ হচ্ছে...', 'Saving...')
+                  : t('সেভ করুন', 'Save Delivery Rates')}
+              </span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div className="bg-[#faf9f7] p-4 rounded-2xl border border-[#e6e3dd]">
-              <label className="block font-bold text-[#111827] mb-1">ঢাকার ভেতর ডেলিভারি ফি (৳)</label>
-              <input
-                type="number"
-                value={deliverySettings.insideDhakaFee ?? 60}
-                onChange={e => updateDeliverySettings({ insideDhakaFee: Number(e.target.value) })}
-                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-sm font-bold text-[#881337] tabular-nums"
-              />
-              <span className="text-[11px] text-gray-500 mt-1 block tabular-nums">ডিফল্ট: ৳৬০</span>
+          {deliveryStatusMsg && (
+            <div
+              role="status"
+              className={`rounded-xl px-4 py-3 text-xs font-bold border ${
+                deliveryStatusMsg.type === 'success'
+                  ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                  : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+              }`}
+            >
+              {deliveryStatusMsg.text}
             </div>
+          )}
 
-            <div className="bg-[#faf9f7] p-4 rounded-2xl border border-[#e6e3dd]">
-              <div className="flex items-center justify-between mb-1">
-                <label className="block font-bold text-[#111827]">চট্টগ্রাম সিটি ডেলিভারি ফি (৳)</label>
-                <span className="bg-white border border-[#e6e3dd] text-[#111827] text-[10px] font-bold px-1.5 py-0.5 rounded">City Zone</span>
+          {deliveryDirty && !deliveryStatusMsg && (
+            <div className="rounded-xl px-4 py-2.5 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900">
+              {t(
+                'অসংরক্ষিত পরিবর্তন রয়েছে — কার্যকর করতে উপরের "সেভ করুন" বাটনে ক্লিক করুন।',
+                'You have unsaved changes — click "Save Delivery Rates" above to apply live.'
+              )}
+            </div>
+          )}
+
+          {currentRole !== 'SUPER_ADMIN' && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3.5 py-2.5 text-xs font-medium">
+              {t(
+                'শুধুমাত্র Super Admin ডেলিভারি চার্জ পরিবর্তন ও সংরক্ষণ করতে পারবেন।',
+                'Only Super Admin can edit and save delivery charges.'
+              )}
+            </div>
+          )}
+
+          {/* Primary 2 Delivery Rates */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="bg-[#f0fdf4] p-4 rounded-2xl border border-[#15803d]/30">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block font-bold text-[#111827] text-sm">
+                  {t('চট্টগ্রামের ভিতরে ডেলিভারি চার্জ (৳)', 'Chattogram Delivery Charge (৳)')}
+                </label>
+                <span className="bg-white border border-[#15803d]/30 text-[#15803d] text-[10px] font-bold px-2 py-0.5 rounded">
+                  Chattogram
+                </span>
               </div>
               <input
                 type="number"
-                value={deliverySettings.chattogramFee ?? 80}
-                onChange={e => updateDeliverySettings({ chattogramFee: Number(e.target.value) })}
-                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-sm font-bold text-[#111827] tabular-nums"
+                min={0}
+                disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+                value={draftDelivery.chattogramFee ?? ''}
+                onChange={e =>
+                  patchDraftDelivery({
+                    chattogramFee: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)),
+                  })
+                }
+                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-sm font-bold text-[#111827] tabular-nums disabled:opacity-60"
               />
-              <span className="text-[11px] text-gray-500 mt-1 block tabular-nums">ডিফল্ট: ৳৮০</span>
+              <span className="text-[11px] text-gray-600 mt-1 block">
+                {t(
+                  'গ্রাহক চট্টগ্রাম জেলা নির্বাচন করলে এই চার্জ প্রযোজ্য হবে।',
+                  'Applied automatically when Chattogram district is selected.'
+                )}
+              </span>
             </div>
 
             <div className="bg-[#faf9f7] p-4 rounded-2xl border border-[#e6e3dd]">
-              <label className="block font-bold text-[#111827] mb-1">অন্যান্য জেলা ডেলিভারি ফি (৳)</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block font-bold text-[#111827] text-sm">
+                  {t('চট্টগ্রামের বাইরে ডেলিভারি চার্জ (৳)', 'Outside Chattogram Delivery Charge (৳)')}
+                </label>
+                <span className="bg-white border border-[#e6e3dd] text-[#374151] text-[10px] font-bold px-2 py-0.5 rounded">
+                  Other Districts
+                </span>
+              </div>
               <input
                 type="number"
-                value={deliverySettings.outsideDhakaFee ?? 120}
-                onChange={e => updateDeliverySettings({ outsideDhakaFee: Number(e.target.value) })}
-                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-sm font-bold text-[#881337] tabular-nums"
+                min={0}
+                disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+                value={
+                  draftDelivery.outsideChattogramFee ?? draftDelivery.outsideDhakaFee ?? ''
+                }
+                onChange={e => {
+                  const val = e.target.value === '' ? 0 : Math.max(0, Number(e.target.value));
+                  patchDraftDelivery({
+                    outsideDhakaFee: val,
+                    outsideChattogramFee: val,
+                  });
+                }}
+                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-sm font-bold text-[#111827] tabular-nums disabled:opacity-60"
               />
-              <span className="text-[11px] text-gray-500 mt-1 block tabular-nums">ডিফল্ট: ৳১২০</span>
+              <span className="text-[11px] text-gray-600 mt-1 block">
+                {t(
+                  'ঢাকাসহ চট্টগ্রাম ছাড়া অন্য যেকোনো জেলায় এই চার্জ প্রযোজ্য হবে।',
+                  'Applied automatically for Dhaka and all other districts outside Chattogram.'
+                )}
+              </span>
+            </div>
+          </div>
+
+          {/* Threshold-based Free Delivery Toggle & Amount */}
+          <div className="bg-[#faf9f7] p-4 sm:p-5 rounded-2xl border border-[#e6e3dd] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-sm text-[#111827] flex flex-wrap items-center gap-2">
+                  <span>{t('ন্যূনতম অর্ডারে ফ্রি ডেলিভারি', 'Minimum Order Free Delivery')}</span>
+                  {getEffectiveFreeDeliveryThreshold(deliverySettings) > 0 ? (
+                    <span className="bg-[#f0fdf4] text-[#15803d] border border-[#bbf7d0] text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums">
+                      {t(
+                        `বর্তমান লাইভ: ৳${getEffectiveFreeDeliveryThreshold(deliverySettings).toLocaleString('en-US')}+`,
+                        `LIVE: ৳${getEffectiveFreeDeliveryThreshold(deliverySettings).toLocaleString('en-US')}+`
+                      )}
+                    </span>
+                  ) : (
+                    <span className="bg-gray-100 text-gray-700 border border-gray-300 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      {t('বর্তমান লাইভ: বন্ধ', 'LIVE: OFF')}
+                    </span>
+                  )}
+                </h4>
+                <p className="text-[11px] text-gray-600 mt-0.5">
+                  {t(
+                    'এখানে যে পরিমাণ সেট করে সেভ করবেন, তা সরাসরি হেডার, কার্ট, চেকআউট ও ডেলিভারি হিসাবেই আপডেট হবে।',
+                    'Saving here immediately updates Header, Cart, Checkout, and delivery fee calculation.'
+                  )}
+                </p>
+              </div>
+
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+                  checked={Boolean(draftDelivery.freeDeliveryEnabled)}
+                  onChange={e => patchDraftDelivery({ freeDeliveryEnabled: e.target.checked })}
+                  className="sr-only peer"
+                />
+                <div className="w-12 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#15803d]"></div>
+                <span className="ml-2 text-xs font-bold text-[#111827]">
+                  {draftDelivery.freeDeliveryEnabled ? t('চালু', 'ON') : t('বন্ধ', 'OFF')}
+                </span>
+              </label>
             </div>
 
-            <div className="bg-[#faf9f7] p-4 rounded-2xl border border-[#e6e3dd]">
-              <label className="block font-bold text-[#111827] mb-1">ফ্রি ডেলিভারি ন্যূনতম অর্ডার (৳)</label>
+            <div className="max-w-md">
+              <label className="block font-bold text-[#111827] mb-1">
+                {t('ফ্রি ডেলিভারি ন্যূনতম অর্ডার পরিমাণ (৳)', 'Minimum Order Amount for Free Delivery (৳)')}
+              </label>
               <input
                 type="number"
-                value={deliverySettings.freeDeliveryThreshold ?? 1500}
-                onChange={e => updateDeliverySettings({ freeDeliveryThreshold: Number(e.target.value) })}
-                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-sm font-bold text-[#15803d] tabular-nums"
+                min={0}
+                step={50}
+                disabled={
+                  currentRole !== 'SUPER_ADMIN' ||
+                  isSavingDelivery ||
+                  !draftDelivery.freeDeliveryEnabled
+                }
+                value={draftDelivery.freeDeliveryThreshold ?? 0}
+                onChange={e =>
+                  patchDraftDelivery({
+                    freeDeliveryThreshold:
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-sm font-bold text-[#15803d] tabular-nums disabled:opacity-55"
               />
-              <span className="text-[11px] text-gray-500 mt-1 block tabular-nums">৳১৫০০ বা তার বেশিতে ফ্রি</span>
+              <span className="text-[11px] text-gray-500 mt-1 block">
+                {t(
+                  'টগল বন্ধ করলে অথবা ০ রাখলে ন্যূনতম অর্ডারের ফ্রি ডেলিভারি পুরো ওয়েবসাইটে বন্ধ থাকবে।',
+                  'Turn off the toggle or set 0 to hide threshold-based free delivery sitewide.'
+                )}
+              </span>
             </div>
           </div>
 
@@ -1380,14 +1612,14 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                 <div>
                   <h4 className="font-bold text-sm text-[#111827] flex flex-wrap items-center gap-2">
                     <span>আজকে চট্টগ্রামের জন্য ডেলিভারি চার্জ সম্পূর্ণ ফ্রি (Special Offer)</span>
-                    {deliverySettings.chattogramFreeDeliveryOffer && (
+                    {draftDelivery.chattogramFreeDeliveryOffer && (
                       <span className="bg-[#f0fdf4] text-[#15803d] border border-[#bbf7d0] text-[10px] font-bold px-2 py-0.5 rounded-full">
-                        ACTIVE NOW
+                        ACTIVE
                       </span>
                     )}
                   </h4>
                   <p className="text-[11px] text-gray-600 leading-relaxed tabular-nums">
-                    এই অফারটি চালু করলে চেকআউটে চট্টগ্রাম সিটির গ্রাহকদের থেকে কোনো ডেলিভারি ফি নেওয়া হবে না (৳০)।
+                    এই অফারটি চালু করে সেভ করলে চেকআউটে চট্টগ্রাম জেলার গ্রাহকদের থেকে কোনো ডেলিভারি ফি নেওয়া হবে না (৳০)।
                   </p>
                 </div>
               </div>
@@ -1395,13 +1627,14 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
               <label className="relative inline-flex items-center cursor-pointer shrink-0">
                 <input
                   type="checkbox"
-                  checked={Boolean(deliverySettings.chattogramFreeDeliveryOffer)}
-                  onChange={e => updateDeliverySettings({ chattogramFreeDeliveryOffer: e.target.checked })}
+                  disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+                  checked={Boolean(draftDelivery.chattogramFreeDeliveryOffer)}
+                  onChange={e => patchDraftDelivery({ chattogramFreeDeliveryOffer: e.target.checked })}
                   className="sr-only peer"
                 />
                 <div className="w-12 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#15803d]"></div>
                 <span className="ml-2 text-xs font-bold text-[#111827]">
-                  {deliverySettings.chattogramFreeDeliveryOffer ? 'অফার চালু আছে' : 'অফার বন্ধ'}
+                  {draftDelivery.chattogramFreeDeliveryOffer ? 'অফার চালু আছে' : 'অফার বন্ধ'}
                 </span>
               </label>
             </div>
@@ -1412,59 +1645,67 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
               </label>
               <input
                 type="text"
-                value={deliverySettings.chattogramOfferTextBn || ''}
-                onChange={e => updateDeliverySettings({ chattogramOfferTextBn: e.target.value })}
+                disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+                value={draftDelivery.chattogramOfferTextBn || ''}
+                onChange={e => patchDraftDelivery({ chattogramOfferTextBn: e.target.value })}
                 placeholder="অফার: আজকে চট্টগ্রামের জন্য ডেলিভারি চার্জ সম্পূর্ণ ফ্রি!"
-                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-medium text-[#111827]"
+                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-medium text-[#111827] disabled:opacity-60"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">ঢাকার ভেতরের ডেলিভারি সময়</label>
+              <label className="block font-semibold text-gray-700 mb-1">
+                {t('চট্টগ্রামের ভিতরে ডেলিভারি সময়', 'Chattogram Delivery Time')}
+              </label>
               <input
                 type="text"
-                value={deliverySettings.insideDhakaDays || ''}
-                onChange={e => updateDeliverySettings({ insideDhakaDays: e.target.value })}
-                className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums"
+                disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+                value={draftDelivery.chattogramDays || ''}
+                onChange={e => patchDraftDelivery({ chattogramDays: e.target.value })}
+                className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums disabled:opacity-60"
               />
             </div>
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">চট্টগ্রাম সিটির ডেলিভারি সময়</label>
+              <label className="block font-semibold text-gray-700 mb-1">
+                {t('চট্টগ্রামের বাইরে ডেলিভারি সময়', 'Outside Chattogram Delivery Time')}
+              </label>
               <input
                 type="text"
-                value={deliverySettings.chattogramDays || ''}
-                onChange={e => updateDeliverySettings({ chattogramDays: e.target.value })}
-                className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">অন্যান্য জেলার ডেলিভারি সময়</label>
-              <input
-                type="text"
-                value={deliverySettings.outsideDhakaDays || ''}
-                onChange={e => updateDeliverySettings({ outsideDhakaDays: e.target.value })}
-                className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums"
+                disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
+                value={draftDelivery.outsideChattogramDays || draftDelivery.outsideDhakaDays || ''}
+                onChange={e =>
+                  patchDraftDelivery({
+                    outsideDhakaDays: e.target.value,
+                    outsideChattogramDays: e.target.value,
+                  })
+                }
+                className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums disabled:opacity-60"
               />
             </div>
           </div>
         </div>
       )}
 
-      {/* 3. Payment Gateways */}
+      {/* 3. Payment Settings (Cash on Delivery Only) */}
       {activeSettingsSection === 'payment' && (
         <div className="bg-white rounded-2xl p-6 border border-[#e6e3dd] shadow-xs space-y-5 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e6e3dd]">
             <div>
               <h3 className="font-bold text-base text-[#111827]">
-                {t('পেমেন্ট মেথড ও বিকাশ/নগদ কনফিগারেশন', 'Payment Gateways & Mobile Banking')}
+                {t('পেমেন্ট সিস্টেম (শুধু ক্যাশ অন ডেলিভারি)', 'Payment System (Cash on Delivery Only)')}
               </h3>
-              <p className="text-gray-600 text-xs leading-relaxed">ক্যাশ অন ডেলিভারি, বিকাশ, নগদ ও কার্ড পেমেন্ট সেটিংস</p>
+              <p className="text-gray-600 text-xs leading-relaxed">
+                {t(
+                  'বর্তমানে চেকআউটে শুধুমাত্র Cash on Delivery (COD) চালু রয়েছে। সব অনলাইন পেমেন্ট অপশন চেকআউট থেকে সরানো হয়েছে।',
+                  'Checkout currently accepts Cash on Delivery (COD) only. All online payment options have been removed from checkout.'
+                )}
+              </p>
             </div>
             <button
               onClick={handleSavePayment}
-              className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-bold px-4 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors shrink-0"
+              className="bg-[#15803d] hover:bg-[#166534] text-white font-bold px-4 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors shrink-0"
             >
               <Save className="w-4 h-4" />
               <span>{t('সেভ করুন', 'Save Payments')}</span>
@@ -1679,7 +1920,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                       onChange={e => updateCourierConfig(c.id, { autoAssignInsideDhaka: e.target.checked })}
                       className="w-4 h-4 accent-[#15803d] rounded"
                     />
-                    <span>ঢাকার ভেতরের অর্ডারে অটোমেটিক সিলেক্ট হবে</span>
+                    <span>চট্টগ্রামের ভেতরের অর্ডারে অটোমেটিক সিলেক্ট হবে</span>
                   </label>
 
                   <label className="flex items-center space-x-2 cursor-pointer">
@@ -1689,7 +1930,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                       onChange={e => updateCourierConfig(c.id, { autoAssignOutsideDhaka: e.target.checked })}
                       className="w-4 h-4 accent-[#15803d] rounded"
                     />
-                    <span>ঢাকার বাইরের অর্ডারে অটোমেটিক সিলেক্ট হবে</span>
+                    <span>চট্টগ্রামের বাইরের অর্ডারে অটোমেটিক সিলেক্ট হবে</span>
                   </label>
                 </div>
               </div>

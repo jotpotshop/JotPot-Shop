@@ -68,6 +68,7 @@ import {
   fetchCategoriesFromFirestore,
   saveHeroBannersToFirestore,
   fetchHeroBannersFromFirestore,
+  subscribeToHeroBanners,
   saveCouriersToFirestore,
   fetchCouriersFromFirestore,
   subscribeToCouriers,
@@ -163,11 +164,13 @@ import {
   expandOrderItemsForStock,
   mergeCartItems,
   calculateDeliveryFee,
+  getEffectiveFreeDeliveryThreshold,
   calculateCouponDiscount,
   CouponValidationItem,
   normalizeCouponCode,
   validateCoupon,
   generateSafeOrderId,
+  inferDeliveryZone,
 } from '../utils/cart';
 
 export const FREE_DELIVERY_THRESHOLD = 1500;
@@ -231,7 +234,14 @@ interface ShopContextType {
   // Coupons
   coupons: Coupon[];
   appliedCoupon: Coupon | null;
-  applyCoupon: (code: string) => Promise<{ success: boolean; message: string }>;
+  applyCoupon: (
+    code: string,
+    options?: {
+      subtotal?: number;
+      items?: Array<CouponValidationItem & { isBundle?: boolean; bundleId?: string }>;
+      customerKey?: string;
+    }
+  ) => Promise<{ success: boolean; message: string; discount?: number }>;
   removeCoupon: () => void;
   addCoupon: (coupon: Coupon) => Promise<FirestoreWriteResult>;
   updateCoupon: (coupon: Coupon) => Promise<FirestoreWriteResult>;
@@ -266,6 +276,7 @@ interface ShopContextType {
     itemsOverride?: CartItem[];
     couponOverride?: Coupon | null;
     isBuyNow?: boolean;
+    idempotencyOrderId?: string;
   }) => Promise<{ success: boolean; order?: Order; error?: string }>;
   updateOrderStatus: (orderId: string, status: OrderStatus, reason?: string) => Promise<FirestoreWriteResult>;
   updateOrderTrackingInfo: (
@@ -551,6 +562,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Coupons stay EMPTY for public visitors so secret codes are never exposed client-side
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const couponRestoredRef = useRef(false);
   const [orderAuditLogs, setOrderAuditLogs] = useState<OrderAuditLogEntry[]>([]);
 
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() => {
@@ -590,7 +602,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setShopToast({ message, type });
   };
 
-  const [selectedLocation, setSelectedLocation] = useState<string>('Dhaka (ঢাকা)');
+  const [selectedLocation, setSelectedLocation] = useState<string>('Chattogram (চট্টগ্রাম)');
 
   const [user, setUser] = useState<UserState>(() => {
     try {
@@ -948,6 +960,13 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
       .catch(err => console.warn('Initial hero banners fetch:', err));
 
+    const unsubHeroBanners = subscribeToHeroBanners(remoteBanners => {
+      if (remoteBanners && remoteBanners.length > 0) {
+        setHeroBanners(remoteBanners);
+        localStorage.setItem('jps_hero_banners', JSON.stringify(remoteBanners));
+      }
+    });
+
     fetchPaymentSettingsFromFirestore()
       .then(remotePayment => {
         if (remotePayment && (remotePayment.bkashNumber || remotePayment.nagadNumber)) {
@@ -968,7 +987,13 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     fetchDeliverySettingsFromFirestore()
       .then(remoteDelivery => {
-        if (remoteDelivery && remoteDelivery.insideDhakaFee !== undefined) {
+        if (
+          remoteDelivery &&
+          (remoteDelivery.chattogramFee !== undefined ||
+            remoteDelivery.outsideChattogramFee !== undefined ||
+            remoteDelivery.outsideDhakaFee !== undefined ||
+            remoteDelivery.insideDhakaFee !== undefined)
+        ) {
           setDeliverySettings(prev => ({ ...prev, ...remoteDelivery }));
           localStorage.setItem('jps_delivery_settings', JSON.stringify(remoteDelivery));
         }
@@ -977,7 +1002,13 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const unsubDelivery = subscribeToDeliverySettings(remoteDelivery => {
       if (remoteDelivery) {
-        setDeliverySettings(prev => ({ ...prev, ...remoteDelivery }));
+        setDeliverySettings(prev => {
+          const merged = { ...prev, ...remoteDelivery };
+          try {
+            localStorage.setItem('jps_delivery_settings', JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
       }
     });
 
@@ -1092,6 +1123,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       unsubscribe();
+      unsubHeroBanners();
       unsubPayment();
       unsubDelivery();
       unsubProducts();
@@ -1287,6 +1319,16 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
           'error'
         );
         return;
+      }
+
+      if (custDoc && Array.isArray(custDoc.addresses)) {
+        const scoped = custDoc.addresses.map(a => ({ ...a, customerUid: uid }));
+        setSavedAddresses(prev => {
+          const other = prev.filter(a => a.customerUid && a.customerUid !== uid);
+          const merged = [...scoped, ...other];
+          localStorage.setItem('jps_addresses', JSON.stringify(merged));
+          return merged;
+        });
       }
 
       fetchCustomerOrdersFromFirestore(uid)
@@ -1740,6 +1782,9 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearCart = () => {
     setCart([]);
     setAppliedCoupon(null);
+    try {
+      localStorage.removeItem('jps_applied_coupon_code');
+    } catch {}
     const customerId = user.isLoggedIn ? (user.phone || user.email) : '';
     const cartKey = getCustomerCartStorageKey(customerId);
     localStorage.removeItem(cartKey);
@@ -1941,22 +1986,76 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         : couponCheck.messageEn
       : null;
 
-  const effectiveFreeThreshold =
-    typeof deliverySettings.freeDeliveryThreshold === 'number' && deliverySettings.freeDeliveryThreshold > 0
-      ? deliverySettings.freeDeliveryThreshold
-      : FREE_DELIVERY_THRESHOLD;
-  const freeDeliveryRemaining = Math.max(0, effectiveFreeThreshold - cartSubtotal);
+  const effectiveFreeThreshold = getEffectiveFreeDeliveryThreshold(deliverySettings);
+  const freeDeliveryRemaining =
+    effectiveFreeThreshold > 0 ? Math.max(0, effectiveFreeThreshold - cartSubtotal) : 0;
   const deliveryFee = calculateDeliveryFee(
     cartSubtotal,
-    selectedLocation || 'Dhaka',
+    selectedLocation || 'Chattogram',
     undefined,
     deliverySettings,
     cart.length
   );
   const cartTotal = Math.max(0, cartSubtotal - couponDiscount + deliveryFee);
 
+  // Restore saved coupon code across page refresh by freshly re-validating on the server
+  useEffect(() => {
+    if (couponRestoredRef.current) return;
+    if (cart.length === 0 || products.length === 0) return;
+    couponRestoredRef.current = true;
+    try {
+      const savedCode = (localStorage.getItem('jps_applied_coupon_code') || '').trim();
+      if (!savedCode) return;
+      const normalized = normalizeCouponCode(savedCode);
+      if (!normalized) {
+        localStorage.removeItem('jps_applied_coupon_code');
+        return;
+      }
+      const restoreItems = cart.map(item => {
+        const pricing = resolveCartItemPricing(item, products, bundles);
+        return {
+          productId: pricing.product.id,
+          category: pricing.product.category,
+          isBundle: pricing.isBundle,
+          bundleId: pricing.isBundle ? pricing.bundle?.id || item.bundleId : undefined,
+          bundleProductIds: pricing.isBundle
+            ? pricing.bundle?.productIds || item.bundleProductIds
+            : undefined,
+          bundleCategories: pricing.isBundle
+            ? pricing.bundleProducts.map(p => p.category)
+            : undefined,
+          price: pricing.unitPrice,
+          quantity: item.quantity,
+        };
+      });
+      validateCouponOnline(normalized, cartSubtotal, {
+        items: restoreItems,
+        customerKey: activeCustomerKey || undefined,
+      })
+        .then(res => {
+          if (res.valid && res.coupon) {
+            setAppliedCoupon(res.coupon);
+          } else {
+            setAppliedCoupon(null);
+            localStorage.removeItem('jps_applied_coupon_code');
+          }
+        })
+        .catch(() => {
+          // Keep UI clean on network error without showing stale unverified discount
+        });
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart.length, products.length]);
+
   // Private Server-Validated Coupons
-  const applyCoupon = async (code: string): Promise<{ success: boolean; message: string }> => {
+  const applyCoupon = async (
+    code: string,
+    options?: {
+      subtotal?: number;
+      items?: Array<CouponValidationItem & { isBundle?: boolean; bundleId?: string }>;
+      customerKey?: string;
+    }
+  ): Promise<{ success: boolean; message: string; discount?: number }> => {
     const normalized = normalizeCouponCode(code);
     if (!normalized) {
       return {
@@ -1965,9 +2064,37 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    const res = await validateCouponOnline(normalized, cartSubtotal, {
-      items: cartCouponItems,
-      customerKey: activeCustomerKey || undefined,
+    const effectiveSubtotal =
+      typeof options?.subtotal === 'number' && Number.isFinite(options.subtotal)
+        ? options.subtotal
+        : cartSubtotal;
+
+    const effectiveItems =
+      Array.isArray(options?.items) && options.items.length > 0
+        ? options.items
+        : cart.map(item => {
+            const pricing = resolveCartItemPricing(item, products, bundles);
+            return {
+              productId: pricing.product.id,
+              category: pricing.product.category,
+              isBundle: pricing.isBundle,
+              bundleId: pricing.isBundle ? pricing.bundle?.id || item.bundleId : undefined,
+              bundleProductIds: pricing.isBundle
+                ? pricing.bundle?.productIds || item.bundleProductIds
+                : undefined,
+              bundleCategories: pricing.isBundle
+                ? pricing.bundleProducts.map(p => p.category)
+                : undefined,
+              price: pricing.unitPrice,
+              quantity: item.quantity,
+            };
+          });
+
+    const effectiveCustomerKey = (options?.customerKey || activeCustomerKey || '').trim() || undefined;
+
+    const res = await validateCouponOnline(normalized, effectiveSubtotal, {
+      items: effectiveItems,
+      customerKey: effectiveCustomerKey,
     });
 
     if (!res.valid || !res.coupon) {
@@ -1978,14 +2105,21 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setAppliedCoupon(res.coupon);
+    try {
+      localStorage.setItem('jps_applied_coupon_code', res.coupon.code);
+    } catch {}
     return {
       success: true,
+      discount: res.discount,
       message: language === 'bn' ? res.message : res.messageEn,
     };
   };
 
   const removeCoupon = () => {
     setAppliedCoupon(null);
+    try {
+      localStorage.removeItem('jps_applied_coupon_code');
+    } catch {}
   };
 
   const addCoupon = async (coupon: Coupon): Promise<FirestoreWriteResult> => {
@@ -2032,13 +2166,57 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res;
   };
 
-  // Addresses
+  // Addresses (strictly scoped to customerUid and synced to /customers/{uid} when logged in)
+  const syncCustomerAddressesToDoc = (uid: string, nextForCustomer: SavedAddress[]) => {
+    const base = registeredCustomers.find(c => c.id === uid);
+    const updatedCustomer: RegisteredCustomer = stripPasswords({
+      id: uid,
+      name: base?.name || user.name || 'Customer',
+      phone: base?.phone || user.phone || '',
+      email: base?.email || user.email || '',
+      createdAt: base?.createdAt || new Date().toISOString(),
+      isGoogleUser: base?.isGoogleUser,
+      avatarUrl: base?.avatarUrl,
+      status: base?.status || 'active',
+      cart: base?.cart || cart,
+      addresses: nextForCustomer,
+    });
+    saveSingleCustomerToFirestore(updatedCustomer).catch(err => {
+      console.warn('Customer address sync error:', err);
+    });
+  };
+
   const addSavedAddress = (addr: SavedAddress) => {
-    setSavedAddresses(prev => [...prev, addr]);
+    const ownerUid = user.isLoggedIn && user.uid ? user.uid : addr.customerUid;
+    const scopedAddr: SavedAddress = ownerUid ? { ...addr, customerUid: ownerUid } : addr;
+    setSavedAddresses(prev => {
+      const next = [...prev, scopedAddr];
+      if (ownerUid) {
+        syncCustomerAddressesToDoc(
+          ownerUid,
+          next.filter(a => a.customerUid === ownerUid)
+        );
+      }
+      return next;
+    });
   };
 
   const deleteSavedAddress = (id: string) => {
-    setSavedAddresses(prev => prev.filter(a => a.id !== id));
+    const ownerUid = user.isLoggedIn && user.uid ? user.uid : undefined;
+    setSavedAddresses(prev => {
+      const target = prev.find(a => a.id === id);
+      if (ownerUid && target?.customerUid && target.customerUid !== ownerUid) {
+        return prev;
+      }
+      const next = prev.filter(a => a.id !== id);
+      if (ownerUid) {
+        syncCustomerAddressesToDoc(
+          ownerUid,
+          next.filter(a => a.customerUid === ownerUid)
+        );
+      }
+      return next;
+    });
   };
 
   // Synchronize orders to React state, localStorage, and Cloud Firestore
@@ -2092,6 +2270,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     itemsOverride?: CartItem[];
     couponOverride?: Coupon | null;
     isBuyNow?: boolean;
+    idempotencyOrderId?: string;
   }): Promise<{ success: boolean; order?: Order; error?: string }> => {
     if (inFlightCheckoutRef.current) {
       return {
@@ -2178,38 +2357,36 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const deliveryCharge = calculateDeliveryFee(
         orderSubtotal,
         orderData.district,
-        orderData.deliveryOption,
+        undefined,
         deliverySettings,
         resolvedItems.length
       );
-
       const total = Math.max(0, orderSubtotal - orderDiscount + deliveryCharge);
 
       const now = new Date();
       const dateStr =
         now.toLocaleDateString('en-GB') + ' ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const orderId = generateSafeOrderId(now);
+      const safeCustomId =
+        typeof orderData.idempotencyOrderId === 'string' &&
+        /^[a-zA-Z0-9._-]{8,64}$/.test(orderData.idempotencyOrderId.trim())
+          ? orderData.idempotencyOrderId.trim()
+          : '';
+      const orderId = safeCustomId || generateSafeOrderId(now);
 
-      // Courier assignment from active configured couriers
-      const districtLower = (orderData.district || '').toLowerCase();
-      const isInsideDhaka =
-        orderData.deliveryOption === 'inside' ||
-        districtLower.includes('dhaka') ||
-        orderData.district.includes('ঢাকা');
+      // Courier assignment from active configured couriers (Chattogram-primary zone)
+      const isPrimaryChattogram = inferDeliveryZone(orderData.district || '') === 'chattogram';
 
       let assignedCourier: CourierConfig | undefined = undefined;
       if (orderData.preferredCourier && orderData.preferredCourier !== 'Auto') {
         assignedCourier = courierConfigs.find(c => c.id === orderData.preferredCourier && c.isActive);
       }
-
       if (!assignedCourier) {
-        if (isInsideDhaka) {
+        if (isPrimaryChattogram) {
           assignedCourier = courierConfigs.find(c => c.isActive && c.autoAssignInsideDhaka);
         } else {
           assignedCourier = courierConfigs.find(c => c.isActive && c.autoAssignOutsideDhaka);
         }
       }
-
       if (!assignedCourier) {
         assignedCourier = courierConfigs.find(c => c.isActive);
       }
@@ -2224,29 +2401,29 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
           statusBn: 'নতুন অর্ডার প্লেস করা হয়েছে',
           date: dateStr,
           completed: true,
-          description: 'Order placed by customer via web checkout',
+          description: 'Order placed by customer via web checkout (Cash on Delivery)',
           descriptionBn: assignedCourier
-            ? `অর্ডার সিস্টেমে গ্রহণ করা হয়েছে (${assignedCourier.nameBn} নির্ধারিত)`
-            : 'গ্রাহকের অর্ডার সফলভাবে সিস্টেমে যুক্ত হয়েছে',
+            ? `ক্যাশ অন ডেলিভারি অর্ডার গ্রহণ করা হয়েছে (${assignedCourier.nameBn} নির্ধারিত)`
+            : 'গ্রাহকের ক্যাশ অন ডেলিভারি অর্ডার সফলভাবে গ্রহণ করা হয়েছে',
         },
       ];
 
-      const currentCustomerUid =
-        user.uid ||
-        registeredCustomers.find(c => c.phone === orderData.phone.trim())?.id ||
-        undefined;
+      // Strictly bind customerUid ONLY to an actually logged-in Firebase account (never auto-link by phone)
+      const currentCustomerUid = user.isLoggedIn && user.uid ? user.uid : undefined;
 
+      const isWebsiteOrder = !orderData.orderSource || orderData.orderSource === 'Website';
+      const resolvedPaymentMethod = isWebsiteOrder ? ('cod' as const) : orderData.paymentMethod;
       const isManualPersonalPayment =
-        orderData.paymentMethod !== 'cod' && orderData.paymentDetails?.accountType === 'Personal';
+        resolvedPaymentMethod !== 'cod' && orderData.paymentDetails?.accountType === 'Personal';
       const initialPaymentStatus: 'Pending' | 'Paid' =
-        orderData.paymentMethod === 'cod' || isManualPersonalPayment ? 'Pending' : 'Paid';
+        isWebsiteOrder || resolvedPaymentMethod === 'cod' || isManualPersonalPayment ? 'Pending' : 'Paid';
 
       const rawOrder: Order = {
         id: orderId,
         customerUid: currentCustomerUid,
         customerName: orderData.customerName.trim(),
         phone: orderData.phone.trim(),
-        alternativePhone: orderData.alternativePhone?.trim() || undefined,
+        alternativePhone: isWebsiteOrder ? undefined : orderData.alternativePhone?.trim() || undefined,
         email: user.email?.trim() || undefined,
         address: {
           district: orderData.district.trim(),
@@ -2259,9 +2436,12 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         couponCode: orderDiscount > 0 && effectiveCoupon ? effectiveCoupon.code : undefined,
         deliveryFee: deliveryCharge,
         totalAmount: total,
-        paymentMethod: orderData.paymentMethod,
+        paymentMethod: resolvedPaymentMethod,
         paymentStatus: initialPaymentStatus,
-        paymentDetails: orderData.paymentDetails ? cleanFirestorePayload(orderData.paymentDetails) : undefined,
+        paymentDetails:
+          !isWebsiteOrder && orderData.paymentDetails
+            ? cleanFirestorePayload(orderData.paymentDetails)
+            : undefined,
         orderDate: dateStr,
         orderSource: orderData.orderSource || 'Website',
         customerNote: orderData.customerNote?.trim() || undefined,
@@ -2390,6 +2570,16 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Preserve unrelated shopping bag items when completing a Buy Now express order
       if (orderData.isBuyNow) {
         setBuyNowItem(null);
+        if (
+          confirmedOrder.couponCode &&
+          appliedCoupon &&
+          normalizeCouponCode(confirmedOrder.couponCode) === normalizeCouponCode(appliedCoupon.code)
+        ) {
+          setAppliedCoupon(null);
+          try {
+            localStorage.removeItem('jps_applied_coupon_code');
+          } catch {}
+        }
       } else {
         clearCart();
       }
@@ -2695,8 +2885,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const shippingCharge =
-      targetOrder.address.district.includes('Dhaka') || targetOrder.address.district.includes('ঢাকা')
-        ? courierCfg?.baseChargeDhaka || 60
+      inferDeliveryZone(targetOrder.address.district || '') === 'chattogram'
+        ? courierCfg?.baseChargeDhaka || 80
         : courierCfg?.baseChargeOutside || 120;
 
     const shippedStep: OrderTimelineStep = {
@@ -3646,6 +3836,9 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     setCart([]);
     setAppliedCoupon(null);
+    try {
+      localStorage.removeItem('jps_applied_coupon_code');
+    } catch {}
     localStorage.removeItem('jps_cart_guest');
     localStorage.removeItem('jps_cart');
     localStorage.removeItem('jps_user');
@@ -3756,7 +3949,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(nextUser);
     localStorage.setItem('jps_user', JSON.stringify(nextUser));
 
-    const targetUid = user.uid || registeredCustomers.find(c => c.phone === user.phone || (user.email && c.email.toLowerCase() === user.email.toLowerCase()))?.id;
+    const targetUid = user.isLoggedIn && user.uid ? user.uid : undefined;
     if (targetUid) {
       const base = registeredCustomers.find(c => c.id === targetUid);
       const updatedCustomer: RegisteredCustomer = stripPasswords({
@@ -3769,6 +3962,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         avatarUrl: base?.avatarUrl,
         status: base?.status || 'active',
         cart: base?.cart || cart,
+        addresses: base?.addresses || savedAddresses.filter(a => a.customerUid === targetUid),
       });
 
       const res = await saveSingleCustomerToFirestore(updatedCustomer);
@@ -3785,7 +3979,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       return res;
     }
-    return { success: true };
+    return { success: false, error: 'লগইন করা অ্যাকাউন্ট পাওয়া যায়নি।' };
   };
 
   // Admin: Toggle Customer Active / Disabled Status
@@ -3973,10 +4167,15 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
             storeSettings: {
               storeName: websiteSettings.storeName,
               hotline: websiteSettings.hotline,
-              deliveryInsideDhakaFee: deliverySettings.insideDhakaFee,
               deliveryChattogramFee: deliverySettings.chattogramFee,
-              deliveryOutsideDhakaFee: deliverySettings.outsideDhakaFee,
-              freeDeliveryThreshold: deliverySettings.freeDeliveryThreshold,
+              deliveryOutsideChattogramFee:
+                deliverySettings.outsideChattogramFee ?? deliverySettings.outsideDhakaFee,
+              deliveryChattogramDays: deliverySettings.chattogramDays || '২৪–৪৮ ঘণ্টা',
+              deliveryOutsideChattogramDays:
+                deliverySettings.outsideChattogramDays ||
+                deliverySettings.outsideDhakaDays ||
+                '৩–৫ দিন',
+              freeDeliveryThreshold: getEffectiveFreeDeliveryThreshold(deliverySettings),
               chattogramFreeDeliveryOffer: deliverySettings.chattogramFreeDeliveryOffer,
               businessHours: helpCenterSettings.businessHoursBn,
             },

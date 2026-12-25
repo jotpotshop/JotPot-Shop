@@ -195,6 +195,92 @@ service cloud.firestore {
       allow delete: if isValidId(orderId) && isSuperAdmin();
     }
 
+    function isValidTrackingHash(key) {
+      return key is string &&
+        key.size() == 64 &&
+        key.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidOrderTrackingDoc(data) {
+      return data.keys().hasAll([
+          'orderId',
+          'orderDate',
+          'status',
+          'timeline',
+          'items',
+          'subtotal',
+          'discount',
+          'deliveryFee',
+          'totalAmount',
+          'paymentMethod',
+          'paymentStatus',
+          'deliveryArea',
+          'deliveryDistrict',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId',
+          'orderDate',
+          'status',
+          'timeline',
+          'items',
+          'subtotal',
+          'discount',
+          'couponCode',
+          'deliveryFee',
+          'totalAmount',
+          'paymentMethod',
+          'paymentStatus',
+          'deliveryArea',
+          'deliveryDistrict',
+          'courierInfo',
+          'cancelReason',
+          'holdReason',
+          'updatedAt'
+        ]) &&
+        hasNoPasswordFields(data) &&
+        !('phone' in data) &&
+        !('email' in data) &&
+        !('customerName' in data) &&
+        !('fullAddress' in data) &&
+        !('address' in data) &&
+        !('paymentDetails' in data) &&
+        data.orderId is string && data.orderId.size() > 0 && data.orderId.size() <= 128 &&
+        data.orderDate is string && data.orderDate.size() <= 80 &&
+        data.status in ['Pending', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'On Hold', 'Cancelled', 'Returned'] &&
+        data.timeline is list && data.timeline.size() <= 100 &&
+        data.items is list && data.items.size() > 0 && data.items.size() <= 100 &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.discount is number && data.discount >= 0 &&
+        data.deliveryFee is number && data.deliveryFee >= 0 &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount < 10000000 &&
+        data.paymentMethod in ['cod', 'bkash', 'nagad', 'rocket'] &&
+        data.paymentStatus in ['Pending', 'Paid'] &&
+        data.deliveryArea is string && data.deliveryArea.size() <= 150 &&
+        data.deliveryDistrict is string && data.deliveryDistrict.size() <= 100 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 64)) &&
+        (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 240)) &&
+        (!('holdReason' in data) || (data.holdReason is string && data.holdReason.size() <= 240)) &&
+        (!('courierInfo' in data) || data.courierInfo is map);
+    }
+
+    // Privacy-safe Guest Order Tracking Index (SHA-256 of ORDER_ID:NORMALIZED_BD_PHONE)
+    // - Listing is strictly forbidden (`allow list: if false`).
+    // - Exact 64-hex hash get only (no Order ID-only lookup, no customer PII stored).
+    // - Guests/customers can only create initial Pending records; staff/admin maintain updates & deletes.
+    match /order_tracking/{trackingKey} {
+      allow get: if isValidTrackingHash(trackingKey);
+      allow list: if false;
+      allow create: if isValidTrackingHash(trackingKey) &&
+        isValidOrderTrackingDoc(incoming()) &&
+        (isStaffOrAdmin() || incoming().status == 'Pending');
+      allow update: if isValidTrackingHash(trackingKey) &&
+        isStaffOrAdmin() &&
+        isValidOrderTrackingDoc(incoming());
+      allow delete: if isValidTrackingHash(trackingKey) && isStaffOrAdmin();
+    }
+
     // Immutable Order Audit Trail (Super Admin reads; staff writes status/note events; never edited/deleted)
     match /order_audit_logs/{logId} {
       allow get: if isValidId(logId) && isSuperAdmin();

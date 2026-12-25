@@ -3,6 +3,27 @@ import { getAvailableStock } from './inventory';
 
 export const DEFAULT_FREE_DELIVERY_THRESHOLD = 1500;
 
+/**
+ * Returns the active free-delivery threshold in BDT, or 0 when threshold-based
+ * free delivery is explicitly turned off (`freeDeliveryEnabled === false`) or set to <= 0.
+ * Compatible with legacy Firestore docs that omit `freeDeliveryEnabled`.
+ */
+export function getEffectiveFreeDeliveryThreshold(
+  settings?: Partial<DeliverySettings> | null
+): number {
+  if (!settings) return 0;
+  if (settings.freeDeliveryEnabled === false) return 0;
+  const raw = Number(settings.freeDeliveryThreshold);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.round(raw);
+}
+
+export function isFreeDeliveryThresholdActive(
+  settings?: Partial<DeliverySettings> | null
+): boolean {
+  return getEffectiveFreeDeliveryThreshold(settings) > 0;
+}
+
 export function normalizeVariant(value?: string | null): string {
   return (value || '').trim();
 }
@@ -329,20 +350,59 @@ export function mergeCartItems(
   return Array.from(merged.values());
 }
 
+export interface ConfiguredDeliveryFees {
+  chattogramFee: number | null;
+  outsideChattogramFee: number | null;
+  isConfigured: boolean;
+}
+
+/**
+ * Extracts configured Chattogram and Outside Chattogram fees from authoritative settings
+ * without inventing arbitrary hardcoded prices.
+ */
+export function resolveConfiguredDeliveryFees(
+  settings?: Partial<DeliverySettings> | null
+): ConfiguredDeliveryFees {
+  const chattogramFee =
+    typeof settings?.chattogramFee === 'number' &&
+    Number.isFinite(settings.chattogramFee) &&
+    settings.chattogramFee >= 0
+      ? Math.round(settings.chattogramFee)
+      : null;
+
+  const rawOutside =
+    typeof settings?.outsideChattogramFee === 'number' &&
+    Number.isFinite(settings.outsideChattogramFee) &&
+    settings.outsideChattogramFee >= 0
+      ? settings.outsideChattogramFee
+      : typeof settings?.outsideDhakaFee === 'number' &&
+        Number.isFinite(settings.outsideDhakaFee) &&
+        settings.outsideDhakaFee >= 0
+      ? settings.outsideDhakaFee
+      : null;
+
+  const outsideChattogramFee = rawOutside !== null ? Math.round(rawOutside) : null;
+
+  return {
+    chattogramFee,
+    outsideChattogramFee,
+    isConfigured: chattogramFee !== null && outsideChattogramFee !== null,
+  };
+}
+
+/**
+ * Strictly derives delivery zone from the selected district:
+ * - 'chattogram' for Chattogram district
+ * - 'outside' for all other districts (including Dhaka)
+ */
 export function inferDeliveryZone(
   district?: string,
-  explicitOption?: 'inside' | 'outside' | 'chattogram'
-): 'inside' | 'outside' | 'chattogram' {
-  if (explicitOption === 'chattogram' || explicitOption === 'inside' || explicitOption === 'outside') {
-    return explicitOption;
-  }
+  _explicitOption?: 'inside' | 'outside' | 'chattogram'
+): 'chattogram' | 'outside' {
   const raw = district || '';
   const lower = raw.toLowerCase();
   if (lower.includes('chattogram') || lower.includes('chittagong') || raw.includes('চট্টগ্রাম')) {
     return 'chattogram';
-  }
-  if (lower.includes('dhaka') || raw.includes('ঢাকা')) {
-    return 'inside';
   }
   return 'outside';
 }
@@ -350,39 +410,28 @@ export function inferDeliveryZone(
 export function calculateDeliveryFee(
   subtotal: number,
   district: string,
-  deliveryOption: 'inside' | 'outside' | 'chattogram' | undefined,
+  _deliveryOption: 'inside' | 'outside' | 'chattogram' | undefined,
   settings?: Partial<DeliverySettings> | null,
   itemCount = 1
 ): number {
   if (itemCount <= 0) return 0;
 
-  const freeThreshold =
-    typeof settings?.freeDeliveryThreshold === 'number' && settings.freeDeliveryThreshold > 0
-      ? settings.freeDeliveryThreshold
-      : DEFAULT_FREE_DELIVERY_THRESHOLD;
-
-  if (subtotal >= freeThreshold) {
+  const threshold = getEffectiveFreeDeliveryThreshold(settings);
+  if (threshold > 0 && subtotal >= threshold) {
     return 0;
   }
 
-  const zone = inferDeliveryZone(district, deliveryOption);
+  const zone = inferDeliveryZone(district);
+  const fees = resolveConfiguredDeliveryFees(settings);
+
   if (zone === 'chattogram') {
-    return settings?.chattogramFreeDeliveryOffer
-      ? 0
-      : typeof settings?.chattogramFee === 'number'
-      ? Math.max(0, settings.chattogramFee)
-      : 80;
+    if (settings?.chattogramFreeDeliveryOffer) {
+      return 0;
+    }
+    return fees.chattogramFee ?? 0;
   }
-  if (zone === 'inside') {
-    return settings?.dhakaFreeDeliveryOffer
-      ? 0
-      : typeof settings?.insideDhakaFee === 'number'
-      ? Math.max(0, settings.insideDhakaFee)
-      : 60;
-  }
-  return typeof settings?.outsideDhakaFee === 'number'
-    ? Math.max(0, settings.outsideDhakaFee)
-    : 120;
+
+  return fees.outsideChattogramFee ?? 0;
 }
 
 export interface CouponValidationItem {
@@ -656,6 +705,23 @@ export function isValidCustomerPhone(phone?: string): boolean {
   const cleaned = sanitizePhoneForDialer(phone);
   const digitsOnly = cleaned.replace(/\D/g, '');
   return digitsOnly.length >= 10 && digitsOnly.length <= 15;
+}
+
+/**
+ * Normalizes a Bangladeshi mobile number to 11 digits (e.g. +8801712345678 -> 01712345678)
+ * and checks exact 11-digit BD mobile format.
+ */
+export function normalizeBangladeshiPhone(phone?: string): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.startsWith('880') && digits.length === 13) {
+    return digits.slice(2);
+  }
+  return digits;
+}
+
+export function isValidBangladeshiMobile(phone?: string): boolean {
+  const normalized = normalizeBangladeshiPhone(phone);
+  return /^01[3-9]\d{8}$/.test(normalized);
 }
 
 export function buildWhatsAppUrl(phone?: string, message?: string): string | null {

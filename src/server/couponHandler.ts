@@ -13,6 +13,7 @@
 import { Coupon } from '../types';
 import {
   CouponValidationItem,
+  normalizeBangladeshiPhone,
   normalizeCouponCode,
   validateCoupon,
 } from '../utils/cart';
@@ -27,7 +28,12 @@ export interface CouponHandlerEnv {
 export interface CouponValidateRequestBody {
   code?: string;
   subtotal?: number;
-  items?: CouponValidationItem[];
+  items?: Array<
+    CouponValidationItem & {
+      isBundle?: boolean;
+      bundleId?: string;
+    }
+  >;
   customerKey?: string;
 }
 
@@ -215,11 +221,52 @@ export async function fetchExactCouponFromFirestoreRest(
   return decodeFirestoreCouponDoc(json);
 }
 
+async function fetchSettingItemsFromFirestoreRest(
+  settingId: 'products_catalog' | 'bundles',
+  env: CouponHandlerEnv = {}
+): Promise<any[]> {
+  const projectId = (
+    env.FIREBASE_PROJECT_ID ||
+    (typeof process !== 'undefined' ? process.env?.FIREBASE_PROJECT_ID : '') ||
+    DEFAULT_PROJECT_ID
+  ).trim();
+  const databaseId = (
+    env.FIREBASE_DATABASE_ID ||
+    (typeof process !== 'undefined' ? process.env?.FIREBASE_DATABASE_ID : '') ||
+    DEFAULT_DATABASE_ID
+  ).trim();
+
+  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents/settings/${encodeURIComponent(settingId)}`;
+
+  const res = await fetch(endpoint, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return [];
+  const json: any = await res.json();
+  const itemsVal = json?.fields?.items;
+  if (!itemsVal) return [];
+  const decoded = decodeFirestoreValue(itemsVal);
+  return Array.isArray(decoded) ? decoded : [];
+}
+
+function normalizeCustomerKey(raw?: string): string | undefined {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return undefined;
+  const digits = trimmed.replace(/\D/g, '');
+  if (/^01[3-9]\d{8}$/.test(digits) || /^8801[3-9]\d{8}$/.test(digits)) {
+    return normalizeBangladeshiPhone(trimmed);
+  }
+  return trimmed;
+}
+
 export async function validateCouponServerSide(
   input: {
     code: string;
     subtotal: number;
-    items?: CouponValidationItem[];
+    items?: Array<CouponValidationItem & { isBundle?: boolean; bundleId?: string }>;
     customerKey?: string;
   },
   env: CouponHandlerEnv = {}
@@ -236,10 +283,92 @@ export async function validateCouponServerSide(
     };
   }
 
-  const coupon = await fetchExactCouponFromFirestoreRest(code, env);
-  const result = validateCoupon(coupon, input.subtotal, {
-    items: input.items,
-    customerKey: input.customerKey,
+  const [coupon, dbProducts, dbBundles] = await Promise.all([
+    fetchExactCouponFromFirestoreRest(code, env),
+    fetchSettingItemsFromFirestoreRest('products_catalog', env).catch(() => []),
+    fetchSettingItemsFromFirestoreRest('bundles', env).catch(() => []),
+  ]);
+
+  // Recompute authoritative prices, subtotal, and bundle scope from live Firestore catalog
+  let authoritativeItems: CouponValidationItem[] | undefined = undefined;
+  let authoritativeSubtotal = Math.max(0, Number(input.subtotal) || 0);
+
+  if (Array.isArray(input.items) && input.items.length > 0) {
+    const productMap = new Map<string, any>();
+    for (const p of dbProducts) {
+      if (p && typeof p.id === 'string') productMap.set(p.id, p);
+    }
+    const bundleMap = new Map<string, any>();
+    for (const b of dbBundles) {
+      if (b && typeof b.id === 'string') bundleMap.set(b.id, b);
+    }
+
+    let computedSubtotal = 0;
+    const verifiedList: CouponValidationItem[] = [];
+    for (const item of input.items) {
+      const qty = Math.max(0, Math.min(999, Math.floor(Number(item.quantity) || 0)));
+      if (qty <= 0) continue;
+
+      if (item.bundleId && bundleMap.has(item.bundleId)) {
+        const liveBundle = bundleMap.get(item.bundleId);
+        if (liveBundle.isActive === false) continue;
+        const unitPrice = Math.max(0, Math.round(Number(liveBundle.bundlePrice) || 0));
+        const bPids = Array.isArray(liveBundle.productIds)
+          ? liveBundle.productIds.map((x: any) => String(x))
+          : [];
+        const bCats = bPids
+          .map((pid: string) => productMap.get(pid)?.category)
+          .filter((c: any): c is string => typeof c === 'string' && c.length > 0);
+        const primaryCat = bCats[0] || item.category;
+        computedSubtotal += unitPrice * qty;
+        verifiedList.push({
+          productId: bPids[0] || item.productId,
+          category: primaryCat,
+          bundleProductIds: bPids.length > 0 ? bPids : item.bundleProductIds,
+          bundleCategories: bCats.length > 0 ? bCats : item.bundleCategories,
+          price: unitPrice,
+          quantity: qty,
+        });
+        continue;
+      }
+
+      if (item.productId && productMap.has(item.productId)) {
+        const liveProd = productMap.get(item.productId);
+        if (liveProd.isPublished === false) continue;
+        const unitPrice = Math.max(0, Math.round(Number(liveProd.price) || 0));
+        computedSubtotal += unitPrice * qty;
+        verifiedList.push({
+          productId: liveProd.id,
+          category: typeof liveProd.category === 'string' ? liveProd.category : item.category,
+          price: unitPrice,
+          quantity: qty,
+        });
+        continue;
+      }
+
+      // If catalog fetch succeeded, ignore unknown product IDs instead of trusting browser price
+      if (dbProducts.length > 0) continue;
+
+      const fallbackPrice = Math.max(0, Number(item.price) || 0);
+      computedSubtotal += fallbackPrice * qty;
+      verifiedList.push({
+        productId: item.productId,
+        category: item.category,
+        bundleProductIds: item.bundleProductIds,
+        bundleCategories: item.bundleCategories,
+        price: fallbackPrice,
+        quantity: qty,
+      });
+    }
+
+    authoritativeItems = verifiedList;
+    authoritativeSubtotal = computedSubtotal;
+  }
+
+  const normalizedKey = normalizeCustomerKey(input.customerKey);
+  const result = validateCoupon(coupon, authoritativeSubtotal, {
+    items: authoritativeItems,
+    customerKey: normalizedKey,
   });
 
   if (!result.valid || !coupon) {
@@ -322,6 +451,14 @@ export async function handleCouponRequest(
     ? body.items.slice(0, 50).map(item => ({
         productId: String(item.productId || '').slice(0, 128),
         category: item.category ? String(item.category).slice(0, 128) : undefined,
+        bundleId: item.bundleId ? String(item.bundleId).slice(0, 128) : undefined,
+        isBundle: Boolean(item.isBundle),
+        bundleProductIds: Array.isArray(item.bundleProductIds)
+          ? item.bundleProductIds.slice(0, 20).map(x => String(x || '').slice(0, 128)).filter(Boolean)
+          : undefined,
+        bundleCategories: Array.isArray(item.bundleCategories)
+          ? item.bundleCategories.slice(0, 20).map(x => String(x || '').slice(0, 128)).filter(Boolean)
+          : undefined,
         price: Math.max(0, Number(item.price) || 0),
         quantity: Math.max(0, Math.min(999, Number(item.quantity) || 0)),
       }))

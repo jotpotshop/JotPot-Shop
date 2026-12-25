@@ -75,6 +75,28 @@
       },
       "required": ["id", "customerName", "phone", "totalAmount", "status"]
     },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Minimal non-PII guest order tracking projection keyed by SHA-256(ORDER_ID:NORMALIZED_PHONE)",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "orderDate": { "type": "string" },
+        "status": { "type": "string" },
+        "timeline": { "type": "array" },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "deliveryArea": { "type": "string" },
+        "deliveryDistrict": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["orderId", "status", "items", "totalAmount", "updatedAt"]
+    },
     "Product": {
       "title": "Product",
       "description": "E-commerce product catalog item with rich description, variants and visibility flag",
@@ -188,6 +210,10 @@
     "/orders/{orderId}": {
       "schema": "Order",
       "description": "Store orders isolated per customerUid with staff-only status management"
+    },
+    "/order_tracking/{trackingKey}": {
+      "schema": "OrderTracking",
+      "description": "Privacy-safe non-PII guest order tracking index keyed by SHA-256(ORDER_ID:NORMALIZED_PHONE); listing disabled"
     },
     "/products/{productId}": {
       "schema": "Product",

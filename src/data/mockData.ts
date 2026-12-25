@@ -102,8 +102,8 @@ export const INITIAL_ORDERS: Order[] = [];
 export const INITIAL_NOTIFICATIONS: UserNotification[] = [];
 
 export const BD_DISTRICTS = [
-  'Dhaka (ঢাকা)',
   'Chattogram (চট্টগ্রাম)',
+  'Dhaka (ঢাকা)',
   'Sylhet (সিলেট)',
   'Rajshahi (রাজশাহী)',
   'Khulna (খুলনা)',

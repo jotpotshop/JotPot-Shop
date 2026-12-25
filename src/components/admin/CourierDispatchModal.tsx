@@ -80,10 +80,13 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
   );
 
   const courierConfig = courierConfigs.find(c => c.id === selectedCourier);
-  const isInsideDhaka = order.address.district.includes('Dhaka') || order.address.district.includes('ঢাকা');
+  const isPrimaryChattogram =
+    order.address.district.toLowerCase().includes('chattogram') ||
+    order.address.district.toLowerCase().includes('chittagong') ||
+    order.address.district.includes('চট্টগ্রাম');
 
-  const calculatedCourierCharge = isInsideDhaka
-    ? courierConfig?.baseChargeDhaka || 60
+  const calculatedCourierCharge = isPrimaryChattogram
+    ? courierConfig?.baseChargeDhaka || 80
     : courierConfig?.baseChargeOutside || 120;
 
   const codToCollect = order.paymentMethod === 'cod' ? order.totalAmount : 0;
@@ -150,15 +153,15 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
       name: 'Steadfast Courier',
       tag: 'সবচেয়ে দ্রুত ক্যাশ ও ওয়াইড কাভারেজ',
       logoColor: 'bg-emerald-600 text-white',
-      deliverySpeed: isInsideDhaka ? '২৪ ঘণ্টা' : '৪৮-৭২ ঘণ্টা',
+      deliverySpeed: isPrimaryChattogram ? '২৪–৪৮ ঘণ্টা' : '৩–৫ দিন',
       description: 'সারাদেশে থানা ও ইউনিয়ন পর্যায়ে হোম ডেলিভারি ও দ্রুত COD পেমেন্ট সেটেলমেন্ট।',
     },
     {
       id: 'Pathao',
       name: 'Pathao Courier',
-      tag: 'ঢাকার ভেতরে সেম-ডে / নেক্সট ডে এক্সপ্রেস',
+      tag: 'চট্টগ্রামের ভেতরে দ্রুত এক্সপ্রেস ডেলিভারি',
       logoColor: 'bg-red-600 text-white',
-      deliverySpeed: isInsideDhaka ? '১২-২৪ ঘণ্টা' : '৪৮ ঘণ্টা',
+      deliverySpeed: isPrimaryChattogram ? '২৪–৪৮ ঘণ্টা' : '৩–৫ দিন',
       description: 'অ্যাডভান্সড টেকনোলজি ট্র্যাকিং ও দক্ষ রাইডার নেটওয়ার্ক।',
     },
     {
@@ -166,7 +169,7 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
       name: 'RedX Logistics',
       tag: 'লার্জ নেটওয়ার্ক ও ডোরস্টেপ পিকআপ',
       logoColor: 'bg-rose-600 text-white',
-      deliverySpeed: isInsideDhaka ? '২৪-৪৮ ঘণ্টা' : '৭২ ঘণ্টা',
+      deliverySpeed: isPrimaryChattogram ? '২৪–৪৮ ঘণ্টা' : '৩–৫ দিন',
       description: '৬৪ জেলায় এক্সপ্রেস ডেলিভারি হাব ও অটো-ইনভয়েস সাপোর্ট।',
     },
     {
@@ -174,7 +177,7 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
       name: 'Paperfly Pvt Ltd',
       tag: 'গ্রাম ও প্রত্যন্ত অঞ্চলে নির্ভরযোগ্য হোম ডেলিভারি',
       logoColor: 'bg-blue-600 text-white',
-      deliverySpeed: isInsideDhaka ? '২৪-৪৮ ঘণ্টা' : '৩-৪ দিন',
+      deliverySpeed: isPrimaryChattogram ? '২৪–৪৮ ঘণ্টা' : '৩–৫ দিন',
       description: 'ইউনিয়ন লেভেল পর্যন্ত ডেলিভারি পয়েন্ট ও ক্যাশ অন ডেলিভারি।',
     },
     {
@@ -182,7 +185,7 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
       name: 'Sundarban Courier Service',
       tag: 'ঐতিহ্যবাহী ও দীর্ঘদিনের অভিজ্ঞ কুরিয়ার',
       logoColor: 'bg-amber-600 text-white',
-      deliverySpeed: isInsideDhaka ? '২৪ ঘণ্টা' : '৪৮ ঘণ্টা',
+      deliverySpeed: isPrimaryChattogram ? '২৪–৪৮ ঘণ্টা' : '৩–৫ দিন',
       description: 'জেলা সদরের ব্রাঞ্চ ও হোম ডেলিভারি সেবা।',
     },
     {
@@ -190,7 +193,7 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
       name: 'eCourier Limited',
       tag: 'স্মার্ট লজিস্টিকস ও এসএমএস ট্র্যাকিং',
       logoColor: 'bg-indigo-600 text-white',
-      deliverySpeed: isInsideDhaka ? '২৪ ঘণ্টা' : '৪৮-৭২ ঘণ্টা',
+      deliverySpeed: isPrimaryChattogram ? '২৪–৪৮ ঘণ্টা' : '৩–৫ দিন',
       description: 'রিয়েলটাইম ওটিপি ভেরিফাইড ডেলিভারি।',
     },
   ];
@@ -395,7 +398,7 @@ const CourierDispatchModalContent: React.FC<CourierDispatchModalContentProps> = 
               <input
                 type="text"
                 disabled
-                value={`৳${calculatedCourierCharge} (${isInsideDhaka ? 'ঢাকার ভেতরে' : 'ঢাকার বাইরে'})`}
+                value={`৳${calculatedCourierCharge} (${isPrimaryChattogram ? 'চট্টগ্রামের ভেতরে' : 'চট্টগ্রামের বাইরে'})`}
                 className="w-full bg-gray-100 border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-bold text-gray-700 tabular-nums"
               />
             </div>

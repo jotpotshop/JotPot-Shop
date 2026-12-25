@@ -20,7 +20,8 @@ import {
 import { useShop } from '../context/ShopContext';
 import { BD_DISTRICTS } from '../data/mockData';
 import { isImageIconUrl, resolveCategoryIcon } from '../utils/categoryAssets';
-import { getLocalizedCategoryName } from '../utils/localize';
+import { getLocalizedCategoryName, toLocalizedDigits } from '../utils/localize';
+import { getEffectiveFreeDeliveryThreshold } from '../utils/cart';
 import { HeaderGreeting } from './HeaderGreeting';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { buildCategoryUrl, navigateTo } from '../utils/navigation';
@@ -91,6 +92,25 @@ export const Header: React.FC = () => {
   const isHomeRoute =
     !selectedCategory && !selectedNeed && (typeof window === 'undefined' || window.location.pathname === '/');
 
+  const activeFreeDeliveryThreshold = getEffectiveFreeDeliveryThreshold(deliverySettings);
+  const formattedFreeThreshold =
+    activeFreeDeliveryThreshold > 0
+      ? toLocalizedDigits(activeFreeDeliveryThreshold.toLocaleString('en-US'), language)
+      : '';
+
+  const announcementText =
+    deliverySettings.chattogramFreeDeliveryOffer && deliverySettings.chattogramOfferTextBn
+      ? cleanOfferText(deliverySettings.chattogramOfferTextBn)
+      : activeFreeDeliveryThreshold > 0
+        ? t(
+            `৳${formattedFreeThreshold}+ অর্ডারে ফ্রি ডেলিভারি ও সারা দেশে ক্যাশ অন ডেলিভারি`,
+            `Free Delivery on orders ৳${formattedFreeThreshold}+ · Cash on Delivery Nationwide`
+          )
+        : t(
+            'চট্টগ্রামসহ সারা দেশে দ্রুত ক্যাশ অন ডেলিভারি সুবিধা',
+            'Fast Cash on Delivery across Chattogram & Bangladesh'
+          );
+
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-[#e6e3dd] w-full max-w-full overflow-x-clip">
       {/* 1. Top Announcement Bar */}
@@ -100,15 +120,12 @@ export const Header: React.FC = () => {
             <span className="bg-[#15803d] text-white px-2 py-0.5 rounded text-[11px] font-semibold shrink-0">
               {deliverySettings.chattogramFreeDeliveryOffer
                 ? t('চট্টগ্রাম অফার', 'Chattogram Offer')
-                : t('বিশেষ সুবিধা', 'Store Offer')}
+                : activeFreeDeliveryThreshold > 0
+                  ? t('ফ্রি ডেলিভারি', 'Free Delivery')
+                  : t('ক্যাশ অন ডেলিভারি', 'Cash on Delivery')}
             </span>
-            <span className="truncate text-[11px] sm:text-xs text-gray-200">
-              {deliverySettings.chattogramFreeDeliveryOffer && deliverySettings.chattogramOfferTextBn
-                ? cleanOfferText(deliverySettings.chattogramOfferTextBn)
-                : t(
-                    '১৫০০ টাকার বেশি অর্ডারে ফ্রি ডেলিভারি ও সারা দেশে ক্যাশ অন ডেলিভারি',
-                    'Free Delivery on orders ৳1,500+ · Cash on Delivery Nationwide'
-                  )}
+            <span className="truncate text-[11px] sm:text-xs text-gray-200 tabular-nums">
+              {announcementText}
             </span>
           </div>
 
@@ -125,10 +142,12 @@ export const Header: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveModal('tracking')}
-              className="hidden sm:flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer"
+              className="flex items-center gap-1 sm:gap-1.5 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+              aria-label={t('অর্ডার ট্র্যাক করুন', 'Track Order')}
             >
-              <Truck className="w-3.5 h-3.5 text-gray-400" />
-              <span>{t('অর্ডার ট্র্যাক করুন', 'Track Order')}</span>
+              <Truck className="w-3.5 h-3.5 text-gray-300 shrink-0" />
+              <span className="sm:hidden text-[11px] font-medium">{t('ট্র্যাক', 'Track')}</span>
+              <span className="hidden sm:inline">{t('অর্ডার ট্র্যাক করুন', 'Track Order')}</span>
             </button>
           </div>
         </div>

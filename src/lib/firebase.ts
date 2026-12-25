@@ -54,13 +54,21 @@ import {
 import { getAvailableStock } from '../utils/inventory';
 import {
   calculateDeliveryFee,
+  getEffectiveFreeDeliveryThreshold,
+  inferDeliveryZone,
   CouponValidationItem,
   expandOrderItemsForStock,
   isBundleCartItem,
+  normalizeBangladeshiPhone,
   normalizeCouponCode,
   resolveCartItemPricing,
+  resolveConfiguredDeliveryFees,
   validateCoupon,
 } from '../utils/cart';
+import {
+  buildPublicOrderTrackingDoc,
+  computeOrderTrackingHash,
+} from '../utils/tracking';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
 // Project Configuration matching existing Firebase Project
@@ -934,6 +942,26 @@ export async function fetchHeroBannersFromFirestore(): Promise<HeroBannerSlide[]
   return null;
 }
 
+export function subscribeToHeroBanners(
+  onUpdate: (banners: HeroBannerSlide[]) => void
+): Unsubscribe {
+  const docRef = doc(db, 'settings', 'hero_banners');
+  return onSnapshot(
+    docRef,
+    snapshot => {
+      if (snapshot.exists()) {
+        const data = snapshot.data() as { items?: HeroBannerSlide[] };
+        if (Array.isArray(data?.items)) {
+          onUpdate(data.items);
+        }
+      }
+    },
+    error => {
+      console.warn('Hero banners live subscription error:', error);
+    }
+  );
+}
+
 /**
  * Couriers persistence (staff/admin restricted)
  */
@@ -1556,7 +1584,9 @@ export async function executeAtomicOrderCheckout(
               : Number(vi.product.price) || 0,
           quantity: vi.quantity,
         }));
-        const customerKey = (baseOrder.customerUid || baseOrder.phone || '').trim();
+        const customerKey = (
+          baseOrder.customerUid || normalizeBangladeshiPhone(baseOrder.phone) || ''
+        ).trim();
         const couponCheck = validateCoupon(matchedCoupon, subtotal, {
           items: validationItems,
           customerKey,
@@ -1572,21 +1602,51 @@ export async function executeAtomicOrderCheckout(
       }
     }
 
+    const configuredFees = resolveConfiguredDeliveryFees(dbDelivery);
+    if (!configuredFees.isConfigured) {
+      return {
+        ok: false,
+        error:
+          'ডেলিভারি চার্জ এখনো অ্যাডমিন প্যানেলে নির্ধারণ করা হয়নি। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।',
+      };
+    }
+
+    // Delivery charge is derived strictly from the authoritative district & Firestore delivery settings
+    const deliveryZone = inferDeliveryZone(baseOrder.address.district);
+    const effectiveThreshold = getEffectiveFreeDeliveryThreshold(dbDelivery);
+    const qualifiesByThreshold = effectiveThreshold > 0 && subtotal >= effectiveThreshold;
     const deliveryFee = calculateDeliveryFee(
       subtotal,
       baseOrder.address.district,
-      deliveryOption,
+      undefined,
       dbDelivery,
       verifiedItems.length
     );
 
+    const deliverySnapshot = {
+      zone: deliveryZone,
+      appliedFee: deliveryFee,
+      chattogramFeeConfigured: configuredFees.chattogramFee ?? 0,
+      outsideChattogramFeeConfigured: configuredFees.outsideChattogramFee ?? 0,
+      freeDeliveryEnabled: effectiveThreshold > 0,
+      freeDeliveryThresholdApplied: effectiveThreshold,
+      chattogramFreeDeliveryOfferApplied: Boolean(
+        deliveryZone === 'chattogram' && dbDelivery?.chattogramFreeDeliveryOffer
+      ),
+      qualifiesFreeDeliveryByThreshold: qualifiesByThreshold,
+      capturedAt: new Date().toISOString(),
+    };
+
     const totalAmount = Math.max(0, subtotal - discount + deliveryFee);
 
-    // Manual personal mobile-banking Send Money stays Pending until admin verifies TrxID
+    // Website checkout strictly supports Cash on Delivery (COD) with initial Pending (Unpaid) status.
+    // Historical non-COD orders remain untouched.
+    const isWebsiteOrder = !baseOrder.orderSource || baseOrder.orderSource === 'Website';
+    const paymentMethod = isWebsiteOrder ? ('cod' as const) : baseOrder.paymentMethod;
     const isManualPersonalPayment =
-      baseOrder.paymentMethod !== 'cod' && baseOrder.paymentDetails?.accountType === 'Personal';
+      paymentMethod !== 'cod' && baseOrder.paymentDetails?.accountType === 'Personal';
     const paymentStatus: 'Pending' | 'Paid' =
-      baseOrder.paymentMethod === 'cod' || isManualPersonalPayment
+      isWebsiteOrder || paymentMethod === 'cod' || isManualPersonalPayment
         ? 'Pending'
         : baseOrder.paymentStatus === 'Paid'
         ? 'Paid'
@@ -1602,7 +1662,10 @@ export async function executeAtomicOrderCheckout(
         couponCode: appliedCouponCode,
         deliveryFee,
         totalAmount,
+        paymentMethod,
         paymentStatus,
+        paymentDetails: isWebsiteOrder ? undefined : baseOrder.paymentDetails,
+        deliverySnapshot,
       },
     };
   };
@@ -1658,6 +1721,7 @@ export async function executeAtomicOrderCheckout(
         return { success: false, error: verified.error };
       }
 
+      const orderRef = doc(db, 'orders', order.id);
       const authUid = auth.currentUser?.uid || '';
       const cleanOrderDoc = cleanFirestorePayload({
         ...verified.order,
@@ -1666,10 +1730,22 @@ export async function executeAtomicOrderCheckout(
         syncedAt: new Date().toISOString(),
       });
 
-      await setDoc(doc(db, 'orders', order.id), cleanOrderDoc);
+      await setDoc(orderRef, cleanOrderDoc);
       recordDatabaseWrite();
+      // Sync privacy-safe guest tracking index (no PII) keyed by SHA-256(orderId:phone)
+      syncOrderTrackingDocToFirestore(cleanOrderDoc as Order).catch(trackErr => {
+        console.warn('Guest tracking index sync warning:', trackErr);
+      });
       return { success: true, order: cleanOrderDoc as Order };
     } catch (err: any) {
+      // Handle idempotent duplicate order submission attempt cleanly without creating a second order
+      const errCode = err?.code || '';
+      if (errCode === 'permission-denied' || errCode === 'already-exists') {
+        const existingCheck = await getDoc(doc(db, 'orders', order.id)).catch(() => null);
+        if (existingCheck && existingCheck.exists()) {
+          return { success: true, order: existingCheck.data() as Order };
+        }
+      }
       const errRes = logFirestoreOperationError(err, OperationType.CREATE, `orders/${order.id}`);
       return {
         success: false,
@@ -1812,7 +1888,11 @@ export async function executeAtomicOrderCheckout(
       // Persist coupon usage increment when an order uses a valid coupon
       if (authoritativeOrder.couponCode && authoritativeOrder.discount > 0 && dbCoupons.length > 0) {
         const usedCode = normalizeCouponCode(authoritativeOrder.couponCode);
-        const customerKey = (authoritativeOrder.customerUid || authoritativeOrder.phone || '').trim();
+        const customerKey = (
+          authoritativeOrder.customerUid ||
+          normalizeBangladeshiPhone(authoritativeOrder.phone) ||
+          ''
+        ).trim();
         const updatedCoupons = dbCoupons.map(c => {
           if (normalizeCouponCode(c.code) !== usedCode) return cleanFirestorePayload(c);
           const nextUsageCount = (Number(c.usageCount) || 0) + 1;
@@ -1864,6 +1944,11 @@ export async function executeAtomicOrderCheckout(
     });
 
     recordDatabaseWrite();
+    if (result.success && result.order) {
+      syncOrderTrackingDocToFirestore(result.order).catch(trackErr => {
+        console.warn('Guest tracking index sync warning:', trackErr);
+      });
+    }
     return result;
   } catch (err: any) {
     const errorMsg = err?.message || String(err);
@@ -1909,6 +1994,38 @@ export async function saveOrdersToFirestore(
   }
 }
 
+export async function syncOrderTrackingDocToFirestore(
+  order: Order
+): Promise<FirestoreWriteResult> {
+  if (!order?.id || !order?.phone) {
+    return { success: false, error: 'Order ID and phone are required for tracking sync.' };
+  }
+  const normalizedPhone = normalizeBangladeshiPhone(order.phone);
+  if (!normalizedPhone || normalizedPhone.length < 10) {
+    return { success: false, error: 'Valid phone number is required for tracking sync.' };
+  }
+  let trackingKey = '';
+  try {
+    trackingKey = await computeOrderTrackingHash(order.id, normalizedPhone);
+    const trackingRef = doc(db, 'order_tracking', trackingKey);
+    if (order.isDeleted) {
+      await deleteDoc(trackingRef);
+      recordDatabaseWrite();
+      return { success: true };
+    }
+    const payload = cleanFirestorePayload(buildPublicOrderTrackingDoc(order));
+    await setDoc(trackingRef, payload);
+    recordDatabaseWrite();
+    return { success: true };
+  } catch (err: any) {
+    return logFirestoreOperationError(
+      err,
+      OperationType.WRITE,
+      `order_tracking/${trackingKey || order.id}`
+    );
+  }
+}
+
 export async function saveSingleOrderToFirestore(order: Order): Promise<FirestoreWriteResult> {
   const path = `orders/${order.id}`;
   try {
@@ -1922,6 +2039,9 @@ export async function saveSingleOrderToFirestore(order: Order): Promise<Firestor
       { merge: true }
     );
     recordDatabaseWrite();
+    syncOrderTrackingDocToFirestore(order).catch(trackErr => {
+      console.warn('Guest tracking index sync warning:', trackErr);
+    });
     return { success: true };
   } catch (err: any) {
     return logFirestoreOperationError(err, OperationType.WRITE, path);

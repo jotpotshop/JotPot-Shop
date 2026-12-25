@@ -3,6 +3,10 @@ import { handleAiChatRequest, AiChatEnv } from '../src/server/aiChatHandler';
 import { handleImageSearchRequest, ImageSearchEnv } from '../src/server/imageSearchHandler';
 import { handleStorageRequest, StorageEnv } from '../src/server/storageHandler';
 import { handleCouponRequest, CouponHandlerEnv } from '../src/server/couponHandler';
+import {
+  handleOrderTrackingRequest,
+  OrderTrackingHandlerEnv,
+} from '../src/server/orderTrackingHandler';
 
 export default {
   async fetch(
@@ -11,7 +15,8 @@ export default {
       AiChatEnv &
       ImageSearchEnv &
       StorageEnv &
-      CouponHandlerEnv & { ASSETS?: { fetch: (req: Request) => Promise<Response> } },
+      CouponHandlerEnv &
+      OrderTrackingHandlerEnv & { ASSETS?: { fetch: (req: Request) => Promise<Response> } },
     _ctx: any
   ) {
     const url = new URL(request.url);
@@ -24,6 +29,11 @@ export default {
     // Route Private Coupon Validation API requests
     if (url.pathname.startsWith('/api/coupons')) {
       return handleCouponRequest(request, env);
+    }
+
+    // Route Privacy-Safe Guest Order Tracking API requests
+    if (url.pathname.startsWith('/api/orders/track')) {
+      return handleOrderTrackingRequest(request, env);
     }
 
     // Route AI Visual Product Search API requests

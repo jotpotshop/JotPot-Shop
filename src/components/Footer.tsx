@@ -3,6 +3,13 @@ import { Phone, Mail, MapPin, Store } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 import { isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
+import {
+  COPYRIGHT_YEAR,
+  DEFAULT_CHATTOGRAM_DELIVERY_DAYS_BN,
+  DEFAULT_CHATTOGRAM_DELIVERY_DAYS_EN,
+  DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_BN,
+  DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_EN,
+} from '../data/adminSettings';
 
 export const Footer: React.FC = () => {
   const { language, t, websiteSettings, categories } = useShop();
@@ -243,19 +250,22 @@ export const Footer: React.FC = () => {
             <h4 className="font-semibold text-white text-xs tracking-wide mb-3.5">
               {t('পেমেন্ট মাধ্যম', 'Payment Methods')}
             </h4>
-            <p className="text-gray-400 text-xs leading-relaxed mb-3.5">
-              {t('সারা বাংলাদেশে ক্যাশ অন ডেলিভারি এবং নিরাপদ মোবাইল ব্যাংকিং সুবিধা।', 'Nationwide Cash on Delivery and verified mobile banking.')}
+            <p className="text-gray-400 text-xs leading-relaxed mb-3">
+              {t(
+                'চট্টগ্রামসহ সারা বাংলাদেশে নিরাপদ ক্যাশ অন ডেলিভারি। পণ্য হাতে পেয়ে টাকা পরিশোধ করুন।',
+                'Reliable Cash on Delivery in Chattogram and across Bangladesh. Pay when your parcel arrives.'
+              )}
+            </p>
+            <p className="text-gray-300 text-[11px] leading-relaxed mb-3.5 tabular-nums">
+              {t(
+                `চট্টগ্রাম শহরের ভিতরে: ${DEFAULT_CHATTOGRAM_DELIVERY_DAYS_BN} · চট্টগ্রামের বাইরে: ${DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_BN}`,
+                `Inside Chattogram: ${DEFAULT_CHATTOGRAM_DELIVERY_DAYS_EN} · Outside Chattogram: ${DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_EN}`
+              )}
             </p>
 
             <div className="flex flex-wrap gap-2">
               <span className="bg-white/5 text-gray-200 border border-white/15 px-2.5 py-1 rounded-md font-medium text-[11px]">
-                {t('বিকাশ (bKash)', 'bKash')}
-              </span>
-              <span className="bg-white/5 text-gray-200 border border-white/15 px-2.5 py-1 rounded-md font-medium text-[11px]">
-                {t('নগদ (Nagad)', 'Nagad')}
-              </span>
-              <span className="bg-white/5 text-gray-200 border border-white/15 px-2.5 py-1 rounded-md font-medium text-[11px]">
-                {t('ক্যাশ অন ডেলিভারি', 'Cash on Delivery')}
+                {t('ক্যাশ অন ডেলিভারি (COD)', 'Cash on Delivery (COD)')}
               </span>
             </div>
           </div>
@@ -263,9 +273,9 @@ export const Footer: React.FC = () => {
 
         {/* Bottom row */}
         <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-gray-400 text-[11px] gap-2 tabular-nums">
-          <p>© {new Date().getFullYear()} {websiteSettings.storeName || 'JotPotShop'} ({websiteSettings.domain || 'jotpotshop.com'}). {t('সর্বস্বত্ব সংরক্ষিত।', 'All Rights Reserved.')}</p>
+          <p>© {COPYRIGHT_YEAR} {websiteSettings.storeName || 'JotPotShop'} ({websiteSettings.domain || 'jotpotshop.com'}). {t('সর্বস্বত্ব সংরক্ষিত।', 'All Rights Reserved.')}</p>
           <p className="text-gray-500">
-            {t('নিরাপদ ও নির্ভরযোগ্য বাংলাদেশি অনলাইন শপিং প্ল্যাটফর্ম', 'Trusted Bangladeshi Online Storefront')}
+            {t('চট্টগ্রাম, বাংলাদেশ · বিশ্বস্ত অনলাইন শপিং প্ল্যাটফর্ম', 'Chattogram, Bangladesh · Trusted Online Storefront')}
           </p>
         </div>
       </div>

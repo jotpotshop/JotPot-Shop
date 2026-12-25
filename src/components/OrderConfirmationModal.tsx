@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Truck, Printer, ShoppingBag, Copy, Check, Clock, X } from 'lucide-react';
+import { CheckCircle2, Truck, Printer, ShoppingBag, Copy, Check, X } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { inferDeliveryZone } from '../utils/cart';
+import { toLocalizedDigits } from '../utils/localize';
 
 export const OrderConfirmationModal: React.FC = () => {
   const {
@@ -10,6 +11,7 @@ export const OrderConfirmationModal: React.FC = () => {
     selectedOrderForInvoice,
     setTrackingOrderId,
     deliverySettings,
+    language,
     t,
     formatPrice,
   } = useShop();
@@ -39,6 +41,7 @@ export const OrderConfirmationModal: React.FC = () => {
   if (!isOpen || !selectedOrderForInvoice) return null;
 
   const order = selectedOrderForInvoice;
+  const fmtNum = (n: number) => toLocalizedDigits(String(n), language);
 
   const handleTrackNow = () => {
     setTrackingOrderId(order.id);
@@ -55,16 +58,15 @@ export const OrderConfirmationModal: React.FC = () => {
     setTimeout(() => setCopiedId(false), 2000);
   };
 
-  const isPendingManualPayment =
-    order.paymentMethod !== 'cod' && order.paymentStatus === 'Pending';
-
   const deliveryZone = inferDeliveryZone(order.address.district || '');
   const deliveryEta =
     deliveryZone === 'chattogram'
-      ? deliverySettings?.chattogramDays || '১-২ দিন'
-      : deliveryZone === 'inside'
-      ? deliverySettings?.insideDhakaDays || '১-২ দিন'
-      : deliverySettings?.outsideDhakaDays || '২-৩ দিন';
+      ? language === 'bn'
+        ? deliverySettings?.chattogramDays || '২৪–৪৮ ঘণ্টা'
+        : '24–48 Hours'
+      : language === 'bn'
+        ? deliverySettings?.outsideChattogramDays || deliverySettings?.outsideDhakaDays || '৩–৫ দিন'
+        : '3–5 Days';
 
   return (
     <div
@@ -77,91 +79,134 @@ export const OrderConfirmationModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label={t('আপনার অর্ডার সফলভাবে সম্পন্ন হয়েছে', 'Order Placed Successfully')}
-        className="relative bg-white rounded-xl w-full max-w-lg max-h-[92dvh] overflow-y-auto my-auto border border-[#e6e3dd] text-center p-5 sm:p-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        className="relative bg-white rounded-2xl w-full max-w-xl max-h-[94dvh] overflow-y-auto my-auto border border-[#e6e3dd] text-center p-6 sm:p-8 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       >
         <button
           type="button"
           onClick={() => setActiveModal(null)}
           aria-label={t('বন্ধ করুন', 'Close')}
-          className="absolute top-3.5 right-3.5 p-2 min-w-[38px] min-h-[38px] flex items-center justify-center text-gray-400 hover:text-[#111827] hover:bg-[#faf9f7] rounded-lg cursor-pointer transition-colors"
+          className="absolute top-4 right-4 w-10 h-10 flex items-center justify-center text-[#4b5563] hover:text-[#111827] hover:bg-[#faf9f7] rounded-xl cursor-pointer transition-colors"
         >
-          <X className="w-4.5 h-4.5" />
+          <X className="w-5 h-5" />
         </button>
 
         {/* Success Icon */}
-        <div className="w-14 h-14 rounded-full bg-emerald-50 border border-emerald-200 text-[#15803d] flex items-center justify-center mx-auto mb-4">
-          <CheckCircle2 className="w-8 h-8" />
+        <div className="w-16 h-16 rounded-full bg-[#f0fdf4] border border-[#bbf7d0] text-[#15803d] flex items-center justify-center mx-auto mb-4">
+          <CheckCircle2 className="w-9 h-9" />
         </div>
 
-        <h3 className="font-editorial text-xl sm:text-2xl font-bold text-[#111827] leading-snug">
-          {t('আপনার অর্ডার সফলভাবে সম্পন্ন হয়েছে', 'Order Placed Successfully')}
+        <h3 className="font-editorial text-2xl sm:text-3xl font-extrabold text-[#111827] leading-tight">
+          {t('আপনার অর্ডার সম্পন্ন হয়েছে', 'Order Confirmed')}
         </h3>
-        <p className="text-xs sm:text-sm text-gray-600 mt-1.5 max-w-sm mx-auto leading-relaxed">
+        <p className="text-sm sm:text-base font-medium text-[#4b5563] mt-2 max-w-md mx-auto leading-relaxed">
           {t(
-            'ঝটপটশপ-এ কেনাকাটা করার জন্য ধন্যবাদ। আপনার পার্সেলটি দ্রুত ডেলিভারির জন্য প্রস্তুত করা হচ্ছে।',
-            'Thank you for shopping at JotPotShop. Your order is now being prepared for dispatch.'
+            'ধন্যবাদ! আপনার অর্ডারটি আমরা গ্রহণ করেছি। শীঘ্রই ডেলিভারির জন্য প্রস্তুত করা হবে।',
+            'Thank you! We have received your order and will prepare it shortly.'
           )}
         </p>
 
-        {/* Order Details Card */}
-        <div className="bg-[#faf9f7] rounded-xl p-4 my-5 border border-[#e6e3dd] text-left space-y-2.5 text-xs tabular-nums">
-          <div className="flex flex-wrap justify-between items-center gap-2 pb-2.5 border-b border-[#e6e3dd]">
-            <span className="text-gray-500 font-medium">{t('অর্ডার আইডি:', 'Order ID:')}</span>
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-mono font-bold text-[#15803d] text-xs sm:text-sm break-all">
-                {order.id}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyId}
-                aria-label={t('অর্ডার আইডি কপি করুন', 'Copy Order ID')}
-                className="inline-flex items-center gap-1 px-2 py-1 min-h-[28px] bg-white border border-[#e6e3dd] hover:border-[#111827] rounded-md text-[11px] font-medium text-[#111827] cursor-pointer transition-colors shrink-0"
-              >
-                {copiedId ? (
-                  <>
-                    <Check className="w-3 h-3 text-[#15803d]" />
-                    <span className="text-[#15803d]">{t('কপি হয়েছে', 'Copied')}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3" />
-                    <span>{t('কপি', 'Copy')}</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
+        {/* Prominent Order ID Box */}
+        <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl px-4 py-4 mt-5 flex flex-wrap items-center justify-center gap-3">
+          <span className="text-sm font-bold text-[#374151]">
+            {t('অর্ডার আইডি:', 'Order ID:')}
+          </span>
+          <span className="font-mono font-extrabold text-[#15803d] text-lg sm:text-xl tracking-wide break-all tabular-nums">
+            {order.id}
+          </span>
+          <button
+            type="button"
+            onClick={handleCopyId}
+            aria-label={t('অর্ডার আইডি কপি করুন', 'Copy Order ID')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] bg-white border border-[#bbf7d0] hover:border-[#15803d] rounded-lg text-sm font-bold text-[#111827] cursor-pointer transition-colors shrink-0"
+          >
+            {copiedId ? (
+              <>
+                <Check className="w-4 h-4 text-[#15803d]" />
+                <span className="text-[#15803d]">{t('কপি হয়েছে', 'Copied')}</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-4 h-4" />
+                <span>{t('কপি', 'Copy')}</span>
+              </>
+            )}
+          </button>
+        </div>
 
+        {/* Order Details Card */}
+        <div className="bg-[#faf9f7] rounded-xl p-5 my-5 border border-[#e6e3dd] text-left space-y-3 text-sm tabular-nums">
           <div className="flex justify-between gap-3">
-            <span className="text-gray-500 shrink-0">{t('গ্রাহকের নাম:', 'Customer:')}</span>
-            <span className="font-semibold text-[#111827] text-right break-words">
+            <span className="text-[#4b5563] font-medium shrink-0">{t('নাম:', 'Customer:')}</span>
+            <span className="font-bold text-[#111827] text-right break-words">
               {order.customerName}
             </span>
           </div>
 
           <div className="flex justify-between gap-3">
-            <span className="text-gray-500 shrink-0">{t('মোবাইল নম্বর:', 'Phone:')}</span>
-            <span className="font-mono text-[#111827] text-right">{order.phone}</span>
+            <span className="text-[#4b5563] font-medium shrink-0">{t('মোবাইল নম্বর:', 'Phone:')}</span>
+            <span className="font-mono font-bold text-[#111827] text-right">{order.phone}</span>
           </div>
 
           <div className="flex justify-between gap-3">
-            <span className="text-gray-500 shrink-0">{t('ডেলিভারি ঠিকানা:', 'Address:')}</span>
-            <span className="font-medium text-[#111827] text-right break-words leading-snug">
+            <span className="text-[#4b5563] font-medium shrink-0">{t('ঠিকানা:', 'Address:')}</span>
+            <span className="font-semibold text-[#111827] text-right break-words leading-snug">
               {order.address.area}, {order.address.district}
             </span>
           </div>
 
           <div className="flex justify-between gap-3">
-            <span className="text-gray-500 shrink-0">{t('পেমেন্ট মাধ্যম:', 'Payment:')}</span>
-            <span className="font-semibold uppercase text-[#111827] text-right">
-              {order.paymentMethod}
+            <span className="text-[#4b5563] font-medium shrink-0">{t('পেমেন্ট মাধ্যম:', 'Payment:')}</span>
+            <span className="font-bold text-[#111827] text-right">
+              {order.paymentMethod === 'cod'
+                ? t('ক্যাশ অন ডেলিভারি', 'Cash on Delivery')
+                : order.paymentMethod.toUpperCase()}
             </span>
           </div>
 
-          <div className="pt-2.5 border-t border-[#e6e3dd] space-y-1.5">
-            <div className="flex justify-between gap-3 text-gray-600">
-              <span>{t('পণ্যের মূল্য (সাবটোটাল):', 'Subtotal:')}</span>
-              <span className="font-semibold text-[#111827] text-right">
+          <div className="flex justify-between gap-3">
+            <span className="text-[#4b5563] font-medium shrink-0">{t('পেমেন্ট অবস্থা:', 'Payment Status:')}</span>
+            <span
+              className={`font-bold text-right ${
+                order.paymentStatus === 'Paid' ? 'text-[#15803d]' : 'text-[#b45309]'
+              }`}
+            >
+              {order.paymentStatus === 'Paid'
+                ? t('পরিশোধিত', 'Paid')
+                : t('অপরিশোধিত', 'Unpaid')}
+            </span>
+          </div>
+
+          {Array.isArray(order.items) && order.items.length > 0 && (
+            <div className="pt-3 border-t border-[#e6e3dd] space-y-2">
+              <div className="text-sm font-bold text-[#374151]">
+                {t('অর্ডারকৃত পণ্যসমূহ:', 'Ordered Items:')}
+              </div>
+              {order.items.map((item, idx) => {
+                const unitPrice =
+                  typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+                    ? item.unitPrice
+                    : Number(item.product?.price) || 0;
+                const itemName = item.isBundle
+                  ? item.bundleTitleBn || item.bundleTitle || item.product?.nameBn || item.product?.name
+                  : item.product?.nameBn || item.product?.name;
+                return (
+                  <div key={`${item.product?.id || idx}-${idx}`} className="flex justify-between gap-3 text-sm">
+                    <span className="font-semibold text-[#111827] break-words min-w-0">
+                      {itemName} × {fmtNum(item.quantity)}
+                    </span>
+                    <span className="font-bold text-[#111827] shrink-0">
+                      {formatPrice(unitPrice * item.quantity)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-[#e6e3dd] space-y-2">
+            <div className="flex justify-between gap-3 text-[#374151]">
+              <span className="font-medium">{t('পণ্যের মূল্য:', 'Subtotal:')}</span>
+              <span className="font-bold text-[#111827] text-right">
                 {formatPrice(
                   typeof order.subtotal === 'number' && Number.isFinite(order.subtotal) && order.subtotal > 0
                     ? order.subtotal
@@ -171,81 +216,72 @@ export const OrderConfirmationModal: React.FC = () => {
             </div>
 
             {Number(order.discount) > 0 && (
-              <div className="flex justify-between gap-3 text-[#15803d] font-medium">
+              <div className="flex justify-between gap-3 text-[#15803d] font-bold">
                 <span>
-                  {t('ডিসকাউন্ট:', 'Discount:')}
+                  {t('কুপন ছাড়:', 'Discount:')}
                   {order.couponCode ? ` (${order.couponCode})` : ''}
                 </span>
                 <span className="text-right">−{formatPrice(Number(order.discount) || 0)}</span>
               </div>
             )}
 
-            <div className="flex justify-between gap-3 text-gray-600">
-              <span>{t('ডেলিভারি চার্জ:', 'Delivery Charge:')}</span>
-              <span className="font-semibold text-[#111827] text-right">
+            <div className="flex justify-between gap-3 text-[#374151]">
+              <span className="font-medium">{t('ডেলিভারি চার্জ:', 'Delivery Charge:')}</span>
+              <span className="font-bold text-[#111827] text-right">
                 {(Number(order.deliveryFee) || 0) === 0
                   ? t('ফ্রি', 'Free')
                   : formatPrice(Number(order.deliveryFee) || 0)}
               </span>
             </div>
 
-            <div className="flex justify-between gap-3 pt-2 border-t border-[#e6e3dd] text-sm font-bold text-[#111827]">
-              <span>{t('সর্বমোট মূল্য:', 'Total Amount:')}</span>
-              <span className="price-highlight text-base text-right break-words">
+            <div className="flex justify-between items-baseline gap-3 pt-2.5 border-t-2 border-[#d6d3cd]">
+              <span className="text-base sm:text-lg font-extrabold text-[#111827]">
+                {t('সর্বমোট মূল্য:', 'Total Amount:')}
+              </span>
+              <span className="price-highlight text-xl sm:text-2xl font-extrabold text-right">
                 {formatPrice(order.totalAmount)}
               </span>
             </div>
           </div>
         </div>
 
-        {/* Pending Verification Notice for bKash / Nagad */}
-        {isPendingManualPayment && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-xl text-xs flex items-start gap-2 text-left mb-3 leading-relaxed">
-            <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+        {/* Delivery Estimate */}
+        {deliveryEta && (
+          <div className="bg-white border border-[#e6e3dd] text-[#111827] p-3.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 mb-5">
+            <Truck className="w-5 h-5 text-[#15803d] shrink-0" />
             <span>
-              {t(
-                'আপনার পেমেন্ট তথ্য/TrxID আমাদের টিম যাচাই করার পর পেমেন্ট স্ট্যাটাস Paid হিসেবে আপডেট হবে।',
-                'Our team will verify your payment details / TrxID and update status to Paid.'
-              )}
+              {t(`আনুমানিক ডেলিভারি সময়: ${deliveryEta}`, `Estimated delivery: ${deliveryEta}`)}
             </span>
           </div>
         )}
 
-        {/* Delivery Estimate */}
-        <div className="bg-white border border-[#e6e3dd] text-[#111827] p-3 rounded-xl text-xs flex items-center justify-center gap-2 mb-5">
-          <Truck className="w-4 h-4 text-[#15803d] shrink-0" />
-          <span>
-            {t(`আনুমানিক ডেলিভারি সময়: ${deliveryEta}`, `Estimated delivery: ${deliveryEta}`)}
-          </span>
-        </div>
-
         {/* Action Buttons */}
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <button
             type="button"
             onClick={handleTrackNow}
-            className="w-full bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm py-3 min-h-[46px] rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            className="w-full bg-[#15803d] hover:bg-[#166534] text-white font-extrabold text-base sm:text-lg py-3.5 min-h-[54px] rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
-            <Truck className="w-4 h-4" />
-            <span>{t('অর্ডার ট্র্যাক করুন', 'Track Order Status')}</span>
+            <Truck className="w-5 h-5" />
+            <span>{t('অর্ডার ট্র্যাক করুন', 'Track Your Order')}</span>
           </button>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={handleOpenInvoice}
-              className="bg-[#faf9f7] hover:bg-white border border-[#e6e3dd] hover:border-[#111827] text-[#111827] font-semibold text-xs py-2.5 min-h-[42px] rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              className="bg-[#faf9f7] hover:bg-white border border-[#d6d3cd] hover:border-[#111827] text-[#111827] font-bold text-sm py-3 min-h-[48px] rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <Printer className="w-4 h-4 shrink-0" />
               <span>{t('ইনভয়েস দেখুন', 'View Invoice')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveModal(null)}
-              className="bg-[#faf9f7] hover:bg-white border border-[#e6e3dd] hover:border-[#111827] text-[#111827] font-semibold text-xs py-2.5 min-h-[42px] rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              className="bg-[#faf9f7] hover:bg-white border border-[#d6d3cd] hover:border-[#111827] text-[#111827] font-bold text-sm py-3 min-h-[48px] rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
-              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              <ShoppingBag className="w-4 h-4 shrink-0" />
               <span>{t('আরো কিনুন', 'Keep Shopping')}</span>
             </button>
           </div>

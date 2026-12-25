@@ -93,3 +93,43 @@ export function readImageFileDimensions(
     img.src = objectUrl;
   });
 }
+
+/**
+ * Verifies that a remote image URL is actually reachable and decodes cleanly in the browser.
+ * Used by Admin Banner Management before saving a newly uploaded URL to Firestore.
+ */
+export function probeImageLoadable(
+  url: string,
+  timeoutMs = 8000
+): Promise<{ ok: boolean; width: number; height: number }> {
+  return new Promise((resolve) => {
+    const cleanUrl = typeof url === 'string' ? url.trim() : '';
+    if (!cleanUrl || typeof window === 'undefined') {
+      resolve({ ok: false, width: 0, height: 0 });
+      return;
+    }
+
+    let settled = false;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+
+    const finish = (ok: boolean, width = 0, height = 0) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve({ ok, width, height });
+    };
+
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    img.onload = () => {
+      const w = img.naturalWidth || 0;
+      const h = img.naturalHeight || 0;
+      finish(w > 0 && h > 0, w, h);
+    };
+    img.onerror = () => finish(false);
+    img.src = cleanUrl;
+  });
+}
+

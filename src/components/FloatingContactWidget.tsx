@@ -996,7 +996,7 @@ export const FloatingContactWidget: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleQuickQuestion('চট্টগ্রাম ও ঢাকায় ডেলিভারি চার্জ কত?')}
+                  onClick={() => handleQuickQuestion('চট্টগ্রাম ও চট্টগ্রামের বাইরে ডেলিভারি চার্জ কত?')}
                   className="shrink-0 bg-[#faf9f7] hover:bg-gray-100 text-gray-700 px-2.5 py-1.5 rounded-lg border border-[#e6e3dd] cursor-pointer transition-colors"
                 >
                   ডেলিভারি চার্জ

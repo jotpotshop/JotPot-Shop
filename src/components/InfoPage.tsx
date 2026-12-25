@@ -283,31 +283,70 @@ export const InfoPage: React.FC<InfoPageProps> = ({ mode }) => {
       {/* Delivery & Return Summary on Help Page */}
       {mode === 'help' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white rounded-2xl border border-[#e6e3dd] p-5 space-y-2">
+          <div className="bg-white rounded-2xl border border-[#e6e3dd] p-5 space-y-3">
             <div className="flex items-center gap-2 text-sm font-bold text-[#111827]">
               <Truck className="w-4 h-4 text-[#15803d]" />
               <span>{t('ডেলিভারি তথ্য', 'Delivery Information')}</span>
             </div>
-            <ul className="text-xs text-gray-700 space-y-1.5 leading-relaxed tabular-nums">
-              <li>
-                {t('ঢাকা সিটির ভেতরে:', 'Inside Dhaka City:')}{' '}
-                <strong>৳{deliverySettings.insideDhakaFee}</strong>
-              </li>
-              <li>
-                {t('চট্টগ্রাম সিটি:', 'Chattogram City:')}{' '}
-                <strong>৳{deliverySettings.chattogramFee}</strong>
-              </li>
-              <li>
-                {t('ঢাকার বাইরে / সারা বাংলাদেশ:', 'Outside Dhaka:')}{' '}
-                <strong>৳{deliverySettings.outsideDhakaFee}</strong>
-              </li>
+            <div className="space-y-2 text-xs text-gray-700 leading-relaxed tabular-nums">
+              <div className="space-y-1">
+                <p className="font-semibold text-[#111827]">
+                  {t('ডেলিভারি সময়', 'Delivery Time')}
+                </p>
+                <p>
+                  {t('চট্টগ্রাম শহরের ভিতরে:', 'Inside Chattogram:')}{' '}
+                  <strong>
+                    {isBn
+                      ? deliverySettings.chattogramDays || '২৪–৪৮ ঘণ্টা'
+                      : '24–48 Hours'}
+                  </strong>
+                </p>
+                <p>
+                  {t('চট্টগ্রামের বাইরে:', 'Outside Chattogram:')}{' '}
+                  <strong>
+                    {isBn
+                      ? deliverySettings.outsideChattogramDays ||
+                        deliverySettings.outsideDhakaDays ||
+                        '৩–৫ দিন'
+                      : '3–5 Days'}
+                  </strong>
+                </p>
+              </div>
+              <div className="space-y-1 pt-2 border-t border-[#e6e3dd]">
+                <p className="font-semibold text-[#111827]">
+                  {t('ডেলিভারি চার্জ', 'Delivery Charge')}
+                </p>
+                <p>
+                  {t('চট্টগ্রামের ভিতরে:', 'Inside Chattogram:')}{' '}
+                  <strong>
+                    {deliverySettings.chattogramFreeDeliveryOffer
+                      ? t('ফ্রি', 'Free')
+                      : `৳${deliverySettings.chattogramFee}`}
+                  </strong>
+                </p>
+                <p>
+                  {t('চট্টগ্রামের বাইরে:', 'Outside Chattogram:')}{' '}
+                  <strong>
+                    ৳{deliverySettings.outsideChattogramFee ?? deliverySettings.outsideDhakaFee}
+                  </strong>
+                </p>
+              </div>
               {deliverySettings.chattogramFreeDeliveryOffer && (
-                <li className="text-[#15803d] font-semibold">
+                <p className="text-[#15803d] font-semibold">
                   {deliverySettings.chattogramOfferTextBn ||
-                    t('চট্টগ্রাম সিটিতে বিশেষ ফ্রি ডেলিভারি চালু আছে।', 'Free delivery is active for Chattogram City.')}
-                </li>
+                    t('চট্টগ্রামে বিশেষ ফ্রি ডেলিভারি চালু আছে।', 'Free delivery is active for Chattogram.')}
+                </p>
               )}
-            </ul>
+              {deliverySettings.freeDeliveryEnabled !== false &&
+                Number(deliverySettings.freeDeliveryThreshold) > 0 && (
+                  <p className="text-[#15803d] font-semibold tabular-nums">
+                    {t(
+                      `ন্যূনতম ৳${Math.round(Number(deliverySettings.freeDeliveryThreshold)).toLocaleString('en-US')} টাকার অর্ডারে সারা দেশে ফ্রি ডেলিভারি।`,
+                      `Free delivery nationwide on orders of ৳${Math.round(Number(deliverySettings.freeDeliveryThreshold)).toLocaleString('en-US')}+.`
+                    )}
+                  </p>
+                )}
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-[#e6e3dd] p-5 space-y-2">
@@ -472,8 +511,8 @@ export const InfoPage: React.FC<InfoPageProps> = ({ mode }) => {
             </h2>
             <p>
               {t(
-                'ক্যাশ অন ডেলিভারি অথবা নির্ধারিত মোবাইল ব্যাংকিং (বিকাশ/নগদ) মাধ্যমে পেমেন্ট গ্রহণ করা হয়। মোবাইল ব্যাংকিং পেমেন্ট ট্রানজেকশন আইডি যাচাইয়ের পর অর্ডার প্রক্রিয়া করা হয়।',
-                'Orders can be paid via Cash on Delivery or verified mobile banking (bKash/Nagad). Mobile banking payments are verified before dispatch.'
+                'সকল অর্ডার শুধু ক্যাশ অন ডেলিভারি (Cash on Delivery) মাধ্যমে গ্রহণ করা হয়। পণ্য হাতে পাওয়ার পর ডেলিভারি ম্যানকে টাকা পরিশোধ করবেন।',
+                'All orders are accepted via Cash on Delivery only. Pay when you receive your parcel.'
               )}
             </p>
           </section>

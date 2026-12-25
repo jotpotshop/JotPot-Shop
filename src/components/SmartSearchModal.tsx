@@ -27,6 +27,7 @@ export const SmartSearchModal: React.FC = () => {
     searchQuery,
     setSearchQuery,
     products,
+    categories,
     t,
     formatPrice,
     addToCart,
@@ -35,6 +36,7 @@ export const SmartSearchModal: React.FC = () => {
 
   const [inputVal, setInputVal] = useState(searchQuery);
   const [isListening, setIsListening] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
 
   useEffect(() => {
     if (activeModal === 'search') {
@@ -64,42 +66,43 @@ export const SmartSearchModal: React.FC = () => {
   const parsed = parseSmartSearchQuery(inputVal);
   const filteredProducts = filterProductsBySmartSearch(products, parsed);
 
-  const sampleQueries = [
-    'ছেলেদের কালো শার্ট ১০০০ টাকার মধ্যে',
-    'Smartwatch under 2000',
-    'লেদার মানিব্যাগ',
-    'লাল জামদানি শাড়ি',
-    'Lightweight sneakers under 1500',
-    'TWS Earbuds with ANC',
-  ];
-
   const handleVoiceListen = () => {
-    setIsListening(true);
+    setVoiceError('');
     const SpeechRecognitionClass: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (SpeechRecognitionClass) {
-      try {
-        const recognition = new SpeechRecognitionClass();
-        recognition.lang = language === 'bn' ? 'bn-BD' : 'en-US';
-        recognition.start();
-        recognition.onresult = (event: SpeechRecognitionEvent) => {
-          const transcript = event.results[0][0].transcript;
-          setInputVal(transcript);
-          setSearchQuery(transcript);
-          setIsListening(false);
-        };
-        recognition.onerror = () => {
-          setIsListening(false);
-        };
-      } catch {
+    if (!SpeechRecognitionClass) {
+      setVoiceError(
+        t(
+          'আপনার ব্রাউজারে ভয়েস সার্চ সাপোর্ট করে না। অনুগ্রহ করে লিখে খুঁজুন।',
+          'Voice search is not supported in this browser. Please type your search.'
+        )
+      );
+      return;
+    }
+    setIsListening(true);
+    try {
+      const recognition = new SpeechRecognitionClass();
+      recognition.lang = language === 'bn' ? 'bn-BD' : 'en-US';
+      recognition.start();
+      recognition.onresult = (event: SpeechRecognitionEvent) => {
+        const transcript = event.results[0][0].transcript;
+        setInputVal(transcript);
+        setSearchQuery(transcript);
         setIsListening(false);
-      }
-    } else {
-      setTimeout(() => {
-        const sample = language === 'bn' ? 'ছেলেদের কালো শার্ট ১০০০ টাকার মধ্যে' : 'Black shirt under 1000';
-        setInputVal(sample);
-        setSearchQuery(sample);
+      };
+      recognition.onerror = () => {
         setIsListening(false);
-      }, 1500);
+        setVoiceError(
+          t(
+            'ভয়েস শনাক্ত করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন বা লিখে খুঁজুন।',
+            'Could not recognize voice. Please try again or type your search.'
+          )
+        );
+      };
+    } catch {
+      setIsListening(false);
+      setVoiceError(
+        t('ভয়েস সার্চ চালু করা যায়নি। অনুগ্রহ করে লিখে খুঁজুন।', 'Could not start voice search.')
+      );
     }
   };
 
@@ -185,6 +188,12 @@ export const SmartSearchModal: React.FC = () => {
             </div>
           )}
 
+          {voiceError && (
+            <div className="mt-2.5 text-xs text-[#b91c1c] font-medium">
+              {voiceError}
+            </div>
+          )}
+
           {/* Smart Parsing Filter Indicators */}
           {(parsed.categoryFilter || parsed.colorFilter || parsed.itemKeyword || parsed.maxPrice) && (
             <div className="mt-3 flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#e6e3dd] text-xs">
@@ -219,24 +228,25 @@ export const SmartSearchModal: React.FC = () => {
 
         {/* Content Body */}
         <div className="p-3.5 sm:p-5 max-h-[65dvh] overflow-y-auto">
-          {/* Query Suggestions */}
-          {!inputVal && (
+          {/* Real Categories quick browse when search is empty */}
+          {!inputVal && categories.length > 0 && (
             <div className="mb-5">
               <p className="text-xs font-semibold text-gray-500 mb-2.5">
-                {t('জনপ্রিয় সার্চ', 'Popular Searches')}
+                {t('ক্যাটাগরি অনুযায়ী দেখুন', 'Browse Categories')}
               </p>
               <div className="flex flex-wrap gap-2">
-                {sampleQueries.map((sample, idx) => (
+                {categories.map(cat => (
                   <button
-                    key={idx}
+                    key={cat.id}
+                    type="button"
                     onClick={() => {
-                      setInputVal(sample);
-                      setSearchQuery(sample);
+                      setActiveModal(null);
+                      navigateTo(buildCategoryUrl(cat.id));
                     }}
-                    className="bg-[#faf9f7] hover:bg-white text-[#111827] text-xs font-medium px-3 py-1.5 min-h-[34px] rounded-lg transition-colors cursor-pointer border border-[#e6e3dd] hover:border-[#111827] flex items-center gap-1.5"
+                    className="bg-[#faf9f7] hover:bg-white text-[#111827] text-xs font-medium px-3 py-1.5 min-h-[34px] rounded-lg transition-colors cursor-pointer border border-[#e6e3dd] hover:border-[#15803d] flex items-center gap-1.5"
                   >
-                    <Search className="w-3 h-3 text-gray-400" />
-                    <span>{sample}</span>
+                    <Tag className="w-3 h-3 text-[#15803d]" />
+                    <span>{language === 'bn' ? cat.nameBn || cat.name : cat.name || cat.nameBn}</span>
                   </button>
                 ))}
               </div>

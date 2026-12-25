@@ -100,6 +100,8 @@ export interface CartItem {
   bundleTitleBn?: string;
   bundleProductIds?: string[];
   bundleRegularPrice?: number;
+  /** Optional item-level status saved on order records when items ship or update individually. */
+  itemStatus?: OrderStatus;
 }
 
 export interface BundleOffer {
@@ -117,6 +119,7 @@ export interface BundleOffer {
 
 export interface SavedAddress {
   id: string;
+  customerUid?: string;
   label: 'Home' | 'Office' | 'Other';
   labelBn: string;
   name: string;
@@ -239,6 +242,72 @@ export interface Order {
   deletedByUid?: string;
   deletedByEmail?: string;
   deleteReason?: string;
+  /** Immutable snapshot of delivery settings applied when this order was placed. */
+  deliverySnapshot?: {
+    zone: 'chattogram' | 'outside';
+    appliedFee: number;
+    chattogramFeeConfigured: number;
+    outsideChattogramFeeConfigured: number;
+    freeDeliveryEnabled: boolean;
+    freeDeliveryThresholdApplied: number;
+    chattogramFreeDeliveryOfferApplied: boolean;
+    qualifiesFreeDeliveryByThreshold: boolean;
+    capturedAt: string;
+  };
+}
+
+export interface PublicOrderTrackingItem {
+  productId: string;
+  name: string;
+  nameBn: string;
+  image: string;
+  quantity: number;
+  unitPrice: number;
+  selectedColor?: string;
+  selectedSize?: string;
+  isBundle?: boolean;
+  bundleTitle?: string;
+  bundleTitleBn?: string;
+  itemStatus?: OrderStatus;
+}
+
+export interface PublicOrderTrackingTimelineStep {
+  status: OrderStatus;
+  statusBn: string;
+  date: string;
+  completed: boolean;
+  description: string;
+  descriptionBn: string;
+  isoTimestamp?: string;
+  note?: string;
+}
+
+export interface PublicOrderTrackingRecord {
+  orderId: string;
+  orderDate: string;
+  status: OrderStatus;
+  timeline: PublicOrderTrackingTimelineStep[];
+  items: PublicOrderTrackingItem[];
+  subtotal: number;
+  discount: number;
+  couponCode?: string;
+  deliveryFee: number;
+  totalAmount: number;
+  paymentMethod: Order['paymentMethod'];
+  paymentStatus: Order['paymentStatus'];
+  deliveryArea: string;
+  deliveryDistrict: string;
+  courierInfo?: {
+    courierName: string;
+    consignmentId?: string;
+    trackingCode?: string;
+    trackingUrl?: string;
+    courierStatus?: string;
+    dispatchedDate?: string;
+  };
+  cancelReason?: string;
+  holdReason?: string;
+  updatedAt: string;
 }
 
 export interface OrderAuditLogEntry {
@@ -340,6 +409,7 @@ export interface RegisteredCustomer {
   avatarUrl?: string;
   createdAt: string;
   cart?: CartItem[];
+  addresses?: SavedAddress[];
   status?: 'active' | 'disabled';
 }
 
@@ -401,11 +471,15 @@ export interface DeliverySettings {
   insideDhakaFee: number;
   chattogramFee: number;
   outsideDhakaFee: number;
+  outsideChattogramFee?: number;
   freeDeliveryThreshold: number;
+  /** Explicit toggle for threshold-based free delivery (defaults to freeDeliveryThreshold > 0 for legacy docs). */
+  freeDeliveryEnabled?: boolean;
   expressDeliveryFee: number;
   insideDhakaDays: string;
   chattogramDays: string;
   outsideDhakaDays: string;
+  outsideChattogramDays?: string;
   // Special Delivery Offers
   chattogramFreeDeliveryOffer: boolean;
   chattogramOfferTextBn: string;

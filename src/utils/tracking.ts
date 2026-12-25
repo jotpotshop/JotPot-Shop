@@ -1,4 +1,13 @@
-import type { Order, OrderStatus, OrderTimelineStep } from '../types';
+import type {
+  CartItem,
+  Order,
+  OrderStatus,
+  OrderTimelineStep,
+  PublicOrderTrackingItem,
+  PublicOrderTrackingRecord,
+  PublicOrderTrackingTimelineStep,
+} from '../types';
+import { getPreferredProductImage, isBundleCartItem, normalizeBangladeshiPhone } from './cart';
 
 export type TrackingLanguage = 'bn' | 'en';
 
@@ -15,8 +24,8 @@ export const ORDER_TRACKING_STEPS: readonly CanonicalTrackingStepDef[] = [
     status: 'Pending',
     labelBn: 'অর্ডার গ্রহণ করা হয়েছে',
     labelEn: 'Order Placed',
-    descBn: 'আপনার অর্ডার সফলভাবে গ্রহণ করা হয়েছে।',
-    descEn: 'Your order has been received successfully.',
+    descBn: 'আপনার অর্ডার গ্রহণ করা হয়েছে।',
+    descEn: 'Your order has been received.',
   },
   {
     status: 'Confirmed',
@@ -29,36 +38,36 @@ export const ORDER_TRACKING_STEPS: readonly CanonicalTrackingStepDef[] = [
     status: 'Processing',
     labelBn: 'প্রস্তুত করা হচ্ছে',
     labelEn: 'Processing',
-    descBn: 'আপনার পণ্য যাচাই ও প্রস্তুত করা হচ্ছে।',
-    descEn: 'Your items are being checked and prepared.',
+    descBn: 'আপনার অর্ডার প্রস্তুত হচ্ছে।',
+    descEn: 'Your order is being prepared.',
   },
   {
     status: 'Packed',
     labelBn: 'প্যাকেজিং সম্পন্ন',
     labelEn: 'Packed',
-    descBn: 'পণ্য নিরাপদে প্যাক করে শিপমেন্টের জন্য তৈরি রাখা হয়েছে।',
-    descEn: 'Your parcel is securely packed and ready for dispatch.',
+    descBn: 'পণ্য নিরাপদে প্যাক করা হয়েছে।',
+    descEn: 'Your parcel is securely packed.',
   },
   {
     status: 'Shipped',
     labelBn: 'কুরিয়ারে হস্তান্তর',
     labelEn: 'Shipped',
-    descBn: 'পার্সেলটি ডেলিভারি পার্টনারের কাছে হস্তান্তর করা হয়েছে।',
-    descEn: 'Handed over to the courier partner for transit.',
+    descBn: 'আপনার পার্সেল কুরিয়ারে পাঠানো হয়েছে।',
+    descEn: 'Your parcel has been handed to the courier.',
   },
   {
     status: 'Out for Delivery',
     labelBn: 'ডেলিভারির জন্য বের হয়েছে',
     labelEn: 'Out for Delivery',
-    descBn: 'ডেলিভারি প্রতিনিধি আপনার ঠিকানার উদ্দেশ্যে রওনা দিয়েছেন।',
-    descEn: 'The delivery rider is on the way to your address.',
+    descBn: 'ডেলিভারি প্রতিনিধি আপনার ঠিকানার পথে আছেন।',
+    descEn: 'The delivery rider is on the way to you.',
   },
   {
     status: 'Delivered',
     labelBn: 'ডেলিভারি সম্পন্ন',
     labelEn: 'Delivered',
-    descBn: 'আপনার অর্ডার সফলভাবে পৌঁছে দেওয়া হয়েছে।',
-    descEn: 'Your order has been delivered successfully.',
+    descBn: 'আপনার অর্ডার পৌঁছে গেছে। ধন্যবাদ!',
+    descEn: 'Your order has been delivered. Thank you!',
   },
 ] as const;
 
@@ -227,7 +236,7 @@ export function formatTrackingPaymentStatusLabel(
       return lang === 'bn' ? 'পরিশোধিত' : 'Paid';
     case 'Pending':
     default:
-      return lang === 'bn' ? 'বাকি / অপেক্ষমাণ' : 'Pending';
+      return lang === 'bn' ? 'অপরিশোধিত (Unpaid)' : 'Unpaid';
   }
 }
 
@@ -423,4 +432,239 @@ export function getRealCourierTracking(order: Order): {
 export function formatOrderDateDisplay(date?: string, time?: string): string {
   const parts = [date?.trim(), time?.trim()].filter(Boolean);
   return parts.join(' • ');
+}
+
+export function normalizeTrackingOrderId(orderId?: string): string {
+  return String(orderId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+}
+
+/**
+ * Computes a deterministic 256-bit hex SHA-256 key from (ORDER_ID + ':' + NORMALIZED_BD_PHONE).
+ * Uses standard Web Crypto API so it works identically in Browser, Node.js, and Cloudflare Workers.
+ */
+export async function computeOrderTrackingHash(
+  orderId: string,
+  phone: string
+): Promise<string> {
+  const cleanId = normalizeTrackingOrderId(orderId);
+  const cleanPhone = normalizeBangladeshiPhone(phone);
+  if (!cleanId || !cleanPhone) {
+    throw new Error('ORDER_ID_AND_PHONE_REQUIRED');
+  }
+  const encoder = new TextEncoder();
+  const data = encoder.encode(`${cleanId}:${cleanPhone}`);
+  const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const TRACKING_STATUS_BN_FALLBACK: Record<OrderStatus, string> = {
+  Pending: 'অর্ডার গ্রহণ করা হয়েছে',
+  Confirmed: 'অর্ডার নিশ্চিত করা হয়েছে',
+  Processing: 'প্রস্তুত করা হচ্ছে',
+  Packed: 'প্যাকেজিং সম্পন্ন',
+  Shipped: 'কুরিয়ারে হস্তান্তর',
+  'Out for Delivery': 'ডেলিভারির জন্য বের হয়েছে',
+  Delivered: 'ডেলিভারি সম্পন্ন',
+  'On Hold': 'হোল্ডে রাখা হয়েছে',
+  Cancelled: 'বাতিল করা হয়েছে',
+  Returned: 'রিটার্ন করা হয়েছে',
+};
+
+/**
+ * Strips all customer PII (phone, email, full street address, customer name, trxId, internal staff notes/UIDs)
+ * and produces a minimal public-safe tracking document for `/order_tracking/{sha256Hash}`.
+ */
+export function buildPublicOrderTrackingDoc(order: Order): PublicOrderTrackingRecord {
+  const items: PublicOrderTrackingItem[] = (Array.isArray(order.items) ? order.items : [])
+    .slice(0, 100)
+    .map(item => {
+      const unitPrice =
+        typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+          ? Math.max(0, Math.round(item.unitPrice))
+          : Math.max(0, Math.round(Number(item.product?.price) || 0));
+      const cleanItem: PublicOrderTrackingItem = {
+        productId: String(item.product?.id || '').slice(0, 128),
+        name: String(item.product?.name || item.product?.nameBn || 'Product').slice(0, 200),
+        nameBn: String(item.product?.nameBn || item.product?.name || 'পণ্য').slice(0, 200),
+        image: item.product ? String(getPreferredProductImage(item.product) || '').slice(0, 1024) : '',
+        quantity: Math.max(1, Math.min(999, Math.floor(Number(item.quantity) || 1))),
+        unitPrice,
+      };
+      if (item.selectedColor) cleanItem.selectedColor = String(item.selectedColor).slice(0, 60);
+      if (item.selectedSize) cleanItem.selectedSize = String(item.selectedSize).slice(0, 60);
+      if (isBundleCartItem(item)) {
+        cleanItem.isBundle = true;
+        if (item.bundleTitle) cleanItem.bundleTitle = String(item.bundleTitle).slice(0, 200);
+        if (item.bundleTitleBn) cleanItem.bundleTitleBn = String(item.bundleTitleBn).slice(0, 200);
+      }
+      if (item.itemStatus) cleanItem.itemStatus = item.itemStatus;
+      return cleanItem;
+    });
+
+  const timeline: PublicOrderTrackingTimelineStep[] = (
+    Array.isArray(order.timeline) ? order.timeline : []
+  )
+    .slice(0, 100)
+    .map(step => {
+      const st = step.status || 'Pending';
+      const entry: PublicOrderTrackingTimelineStep = {
+        status: st,
+        statusBn: String(step.statusBn || TRACKING_STATUS_BN_FALLBACK[st] || st).slice(0, 120),
+        date: String(step.date || '').slice(0, 80),
+        completed: Boolean(step.completed),
+        // Never leak staff/admin identity in public guest tracking descriptions
+        description: String(step.note || st).slice(0, 240),
+        descriptionBn: String(
+          step.note || TRACKING_STATUS_BN_FALLBACK[st] || step.statusBn || st
+        ).slice(0, 240),
+      };
+      if (step.isoTimestamp) entry.isoTimestamp = String(step.isoTimestamp).slice(0, 64);
+      if (step.note) entry.note = String(step.note).slice(0, 240);
+      return entry;
+    });
+
+  const courier = getRealCourierTracking(order);
+  const record: PublicOrderTrackingRecord = {
+    orderId: normalizeTrackingOrderId(order.id).slice(0, 128),
+    orderDate: String(order.orderDate || '').slice(0, 80),
+    status: order.status,
+    timeline,
+    items,
+    subtotal: Math.max(0, Math.round(Number(order.subtotal) || 0)),
+    discount: Math.max(0, Math.round(Number(order.discount) || 0)),
+    deliveryFee: Math.max(0, Math.round(Number(order.deliveryFee) || 0)),
+    totalAmount: Math.max(0, Math.round(Number(order.totalAmount) || 0)),
+    paymentMethod: order.paymentMethod || 'cod',
+    paymentStatus: order.paymentStatus === 'Paid' ? 'Paid' : 'Pending',
+    deliveryArea: String(order.address?.area || '').slice(0, 150),
+    deliveryDistrict: String(order.address?.district || '').slice(0, 100),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (order.couponCode) {
+    record.couponCode = String(order.couponCode).slice(0, 64);
+  }
+  if (order.cancelReason) {
+    record.cancelReason = String(order.cancelReason).slice(0, 240);
+  }
+  if (order.holdReason) {
+    record.holdReason = String(order.holdReason).slice(0, 240);
+  }
+  if (courier.courierName || courier.hasAnyTracking) {
+    record.courierInfo = {
+      courierName: courier.courierName || 'Courier',
+      ...(courier.consignmentId ? { consignmentId: courier.consignmentId } : {}),
+      ...(courier.trackingCode ? { trackingCode: courier.trackingCode } : {}),
+      ...(courier.trackingUrl ? { trackingUrl: courier.trackingUrl } : {}),
+      ...(order.courierInfo?.courierStatus ? { courierStatus: String(order.courierInfo.courierStatus).slice(0, 64) } : {}),
+      ...(order.courierInfo?.dispatchedDate ? { dispatchedDate: String(order.courierInfo.dispatchedDate).slice(0, 80) } : {}),
+    };
+  }
+  return record;
+}
+
+/**
+ * Adapts a minimal `PublicOrderTrackingRecord` returned by `/api/orders/track`
+ * into a display-safe `Order` shape for rendering inside OrderTrackingModal (with zero PII).
+ */
+export function buildOrderFromPublicTracking(record: PublicOrderTrackingRecord): Order {
+  const items: CartItem[] = (Array.isArray(record.items) ? record.items : []).map(it => ({
+    product: {
+      id: it.productId,
+      name: it.name,
+      nameBn: it.nameBn,
+      category: '',
+      categoryBn: '',
+      subcategory: '',
+      subcategoryBn: '',
+      brand: '',
+      sku: '',
+      price: it.unitPrice,
+      costPrice: 0,
+      stock: 0,
+      lowStockThreshold: 0,
+      colors: [],
+      sizes: [],
+      images: it.image ? [it.image] : [],
+      description: '',
+      descriptionBn: '',
+      specifications: {},
+      warranty: '',
+      warrantyBn: '',
+      returnPolicy: '',
+      returnPolicyBn: '',
+      deliveryDays: '',
+      deliveryDaysBn: '',
+      tags: [],
+      rating: 0,
+      reviewsCount: 0,
+      needTags: [],
+      reviews: [],
+    },
+    quantity: it.quantity,
+    unitPrice: it.unitPrice,
+    selectedColor: it.selectedColor,
+    selectedSize: it.selectedSize,
+    isBundle: it.isBundle,
+    bundleTitle: it.bundleTitle,
+    bundleTitleBn: it.bundleTitleBn,
+    itemStatus: it.itemStatus,
+  }));
+
+  const timeline: OrderTimelineStep[] = (Array.isArray(record.timeline) ? record.timeline : []).map(
+    step => ({
+      status: step.status,
+      statusBn: step.statusBn,
+      date: step.date,
+      completed: step.completed,
+      description: step.description,
+      descriptionBn: step.descriptionBn,
+      isoTimestamp: step.isoTimestamp,
+      note: step.note,
+    })
+  );
+
+  return {
+    id: record.orderId,
+    customerName: '',
+    phone: '',
+    address: {
+      area: record.deliveryArea || '',
+      district: record.deliveryDistrict || '',
+      fullAddress: '',
+    },
+    items,
+    subtotal: record.subtotal,
+    discount: record.discount,
+    couponCode: record.couponCode,
+    deliveryFee: record.deliveryFee,
+    totalAmount: record.totalAmount,
+    paymentMethod: record.paymentMethod,
+    paymentStatus: record.paymentStatus,
+    orderDate: record.orderDate,
+    status: record.status,
+    cancelReason: record.cancelReason,
+    holdReason: record.holdReason,
+    timeline,
+    trackingNumber: record.courierInfo?.trackingCode || '',
+    courier: record.courierInfo?.courierName || '',
+    courierInfo: record.courierInfo
+      ? {
+          courierName: (record.courierInfo.courierName || 'Steadfast') as any,
+          courierNameBn: record.courierInfo.courierName || '',
+          consignmentId: record.courierInfo.consignmentId || '',
+          trackingCode: record.courierInfo.trackingCode || '',
+          trackingUrl: record.courierInfo.trackingUrl || '',
+          courierStatus: (record.courierInfo.courierStatus || 'Pending Pickup') as any,
+          weightKg: 0,
+          codAmount: 0,
+          shippingCharge: 0,
+          dispatchedDate: record.courierInfo.dispatchedDate || '',
+        }
+      : undefined,
+  };
 }

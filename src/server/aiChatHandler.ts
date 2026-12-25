@@ -84,6 +84,9 @@ export interface AiChatRequestPayload {
     deliveryInsideDhakaFee?: number;
     deliveryChattogramFee?: number;
     deliveryOutsideDhakaFee?: number;
+    deliveryOutsideChattogramFee?: number;
+    deliveryChattogramDays?: string;
+    deliveryOutsideChattogramDays?: string;
     freeDeliveryThreshold?: number;
     chattogramFreeDeliveryOffer?: boolean;
     businessHours?: string;
@@ -386,15 +389,22 @@ export async function handleAiChatRequest(
   // Store delivery settings
   const storeInfo = body.storeSettings || {};
   const deliveryPolicy = `
-- ডেলিভারি চার্জ: ঢাকা সিটিতে ৳${storeInfo.deliveryInsideDhakaFee ?? 60}, চট্টগ্রাম সিটিতে ৳${
+- প্রধান ডেলিভারি লোকেশন: চট্টগ্রাম, বাংলাদেশ।
+- ডেলিভারি সময়: চট্টগ্রাম শহরের ভিতরে ${storeInfo.deliveryChattogramDays || '২৪–৪৮ ঘণ্টা'}, চট্টগ্রামের বাইরে ${storeInfo.deliveryOutsideChattogramDays || '৩–৫ দিন'}।
+- ডেলিভারি চার্জ: চট্টগ্রাম শহরের ভিতরে ৳${
     storeInfo.chattogramFreeDeliveryOffer ? 0 : storeInfo.deliveryChattogramFee ?? 80
-  }, অন্যান্য জেলায় ৳${storeInfo.deliveryOutsideDhakaFee ?? 120}।
-- ফ্রি ডেলিভারি: ৳${storeInfo.freeDeliveryThreshold ?? 1500} বা তার বেশি অর্ডারে ফ্রি ডেলিভারি সুবিধা।
+  }, চট্টগ্রামের বাইরে (ঢাকাসহ অন্যান্য জেলা) ৳${
+    storeInfo.deliveryOutsideChattogramFee ?? storeInfo.deliveryOutsideDhakaFee ?? 120
+  }।
 ${
   storeInfo.chattogramFreeDeliveryOffer
-    ? '- বিশেষ অফার: চট্টগ্রাম সিটির অর্ডারে ডেলিভারি সম্পূর্ণ ফ্রি (৳০)!\n'
+    ? '- বিশেষ অফার: চট্টগ্রামের অর্ডারে ডেলিভারি সম্পূর্ণ ফ্রি (৳০)!\n'
     : ''
-}- পেমেন্ট মাধ্যম: ক্যাশ অন ডেলিভারি (COD), বিকাশ ও নগদ।
+}${
+  Number(storeInfo.freeDeliveryThreshold) > 0
+    ? `- ফ্রি ডেলিভারি শর্ত: ন্যূনতম ৳${Math.round(Number(storeInfo.freeDeliveryThreshold))} টাকার অর্ডারে সারা দেশে ফ্রি ডেলিভারি।\n`
+    : ''
+}- পেমেন্ট মাধ্যম: শুধুমাত্র ক্যাশ অন ডেলিভারি (COD) — পণ্য হাতে পেয়ে টাকা পরিশোধ করবেন।
 - রিটার্ন/এক্সচেঞ্জ: পণ্য পাওয়ার পর ৭ দিনের মধ্যে সহজ রিটার্ন/এক্সচেঞ্জ সুবিধা।
 - হটলাইন: ${storeHotline} (${storeInfo.businessHours || 'সকাল ৯টা - রাত ১১টা'})।
 `;

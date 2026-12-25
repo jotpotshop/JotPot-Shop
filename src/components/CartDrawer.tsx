@@ -12,10 +12,11 @@ import {
   AlertCircle,
   ShieldCheck,
 } from 'lucide-react';
-import { useShop, FREE_DELIVERY_THRESHOLD } from '../context/ShopContext';
+import { useShop } from '../context/ShopContext';
 import {
   getCartItemKey,
   getPreferredProductImage,
+  getEffectiveFreeDeliveryThreshold,
   inferDeliveryZone,
   resolveCartItemPricing,
 } from '../utils/cart';
@@ -139,24 +140,18 @@ export const CartDrawer: React.FC = () => {
     navigateTo(buildProductUrl(productId));
   };
 
-  const activeThreshold =
-    typeof deliverySettings?.freeDeliveryThreshold === 'number' &&
-    deliverySettings.freeDeliveryThreshold > 0
-      ? deliverySettings.freeDeliveryThreshold
-      : FREE_DELIVERY_THRESHOLD;
+  const activeThreshold = getEffectiveFreeDeliveryThreshold(deliverySettings);
 
   const freeDeliveryPercent =
     activeThreshold > 0
       ? Math.min(100, Math.round((cartSubtotal / activeThreshold) * 100))
-      : 100;
+      : 0;
 
-  const currentZone = inferDeliveryZone(selectedLocation || 'Dhaka');
+  const currentZone = inferDeliveryZone(selectedLocation || 'Chattogram');
   const deliveryZoneLabel =
     currentZone === 'chattogram'
-      ? t('চট্টগ্রাম সিটি', 'Chattogram')
-      : currentZone === 'inside'
-      ? t('ঢাকা সিটি', 'Dhaka')
-      : t('অন্যান্য জেলা', 'Outside Dhaka');
+      ? t('চট্টগ্রামের ভিতরে', 'Chattogram')
+      : t('চট্টগ্রামের বাইরে', 'Outside Chattogram');
 
   const hasBlockingIssues = cart.some(item => {
     const pricing = resolveCartItemPricing(item, products, bundles);
@@ -411,38 +406,40 @@ export const CartDrawer: React.FC = () => {
             <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-12 bg-white">
               {/* Left Column: Free Delivery Bar + Complete Product List */}
               <div className="lg:col-span-7 lg:overflow-y-auto min-w-0 divide-y divide-[#e6e3dd]">
-                {/* Free Delivery Progress Bar */}
-                <div className="px-4 sm:px-6 py-3 bg-white">
-                  <div className="flex items-start justify-between gap-2 text-xs font-medium mb-2 tabular-nums">
-                    <span className="flex items-start text-[#111827] min-w-0">
-                      <Truck className="w-4 h-4 text-[#15803d] mr-2 shrink-0 mt-0.5" />
-                      {freeDeliveryRemaining > 0 ? (
-                        <span className="leading-snug break-words">
-                          {t(
-                            `আরও ${formatPrice(freeDeliveryRemaining)}-এর পণ্য কিনলে ফ্রি ডেলিভারি`,
-                            `Add ${formatPrice(freeDeliveryRemaining)} more for free delivery`
-                          )}
-                        </span>
-                      ) : (
-                        <span className="text-[#15803d] font-semibold flex items-start gap-1 leading-snug">
-                          <Check className="w-4 h-4 shrink-0 mt-0.5" />
-                          <span>
-                            {t('ফ্রি ডেলিভারি সুবিধার আওতাভুক্ত হয়েছেন', 'You unlocked free delivery')}
+                {/* Free Delivery Progress Bar (shown only when configured in Admin Settings) */}
+                {activeThreshold > 0 && (
+                  <div className="px-4 sm:px-6 py-3 bg-white">
+                    <div className="flex items-start justify-between gap-2 text-xs font-medium mb-2 tabular-nums">
+                      <span className="flex items-start text-[#111827] min-w-0">
+                        <Truck className="w-4 h-4 text-[#15803d] mr-2 shrink-0 mt-0.5" />
+                        {freeDeliveryRemaining > 0 ? (
+                          <span className="leading-snug break-words">
+                            {t(
+                              `আরও ${formatPrice(freeDeliveryRemaining)}-এর পণ্য কিনলে ফ্রি ডেলিভারি`,
+                              `Add ${formatPrice(freeDeliveryRemaining)} more for free delivery`
+                            )}
                           </span>
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-gray-600 font-semibold shrink-0">
-                      {freeDeliveryPercent}%
-                    </span>
+                        ) : (
+                          <span className="text-[#15803d] font-semibold flex items-start gap-1 leading-snug">
+                            <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>
+                              {t('ফ্রি ডেলিভারি সুবিধার আওতাভুক্ত হয়েছেন', 'You unlocked free delivery')}
+                            </span>
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-gray-600 font-semibold shrink-0">
+                        {freeDeliveryPercent}%
+                      </span>
+                    </div>
+                    <div className="w-full bg-[#faf9f7] border border-[#e6e3dd] h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className="bg-[#15803d] h-full rounded-full transition-all duration-300"
+                        style={{ width: `${freeDeliveryPercent}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full bg-[#faf9f7] border border-[#e6e3dd] h-1.5 rounded-full overflow-hidden">
-                    <div
-                      className="bg-[#15803d] h-full rounded-full transition-all duration-300"
-                      style={{ width: `${freeDeliveryPercent}%` }}
-                    />
-                  </div>
-                </div>
+                )}
 
                 {/* Product Cards */}
                 <div className="p-3.5 sm:p-6 space-y-3.5">

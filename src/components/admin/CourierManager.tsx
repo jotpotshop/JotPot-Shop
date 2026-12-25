@@ -408,9 +408,9 @@ export const CourierManager: React.FC = () => {
 
             const autoAssignRuleLabel = (() => {
               if (!steadfast.isActive) return 'নিষ্ক্রিয় (Inactive)';
-              if (steadfast.autoAssignInsideDhaka && steadfast.autoAssignOutsideDhaka) return 'ঢাকা ও সারাদেশে সচল';
-              if (steadfast.autoAssignInsideDhaka) return 'শুধু ঢাকায় সচল';
-              if (steadfast.autoAssignOutsideDhaka) return 'শুধু ঢাকার বাইরে সচল';
+              if (steadfast.autoAssignInsideDhaka && steadfast.autoAssignOutsideDhaka) return 'চট্টগ্রাম ও সারাদেশে সচল';
+              if (steadfast.autoAssignInsideDhaka) return 'শুধু চট্টগ্রামে সচল';
+              if (steadfast.autoAssignOutsideDhaka) return 'শুধু চট্টগ্রামের বাইরে সচল';
               return 'ম্যানুয়াল নির্বাচন';
             })();
 
@@ -729,7 +729,7 @@ export const CourierManager: React.FC = () => {
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div>
                         <label className="block text-[10px] text-gray-500 font-bold mb-0.5">
-                          ঢাকা ভেতরে (৳):
+                          চট্টগ্রাম ভেতরে (৳):
                         </label>
                         <input
                           type="number"
@@ -743,7 +743,7 @@ export const CourierManager: React.FC = () => {
                       </div>
                       <div>
                         <label className="block text-[10px] text-gray-500 font-bold mb-0.5">
-                          ঢাকা বাইরে (৳):
+                          চট্টগ্রাম বাইরে (৳):
                         </label>
                         <input
                           type="number"
@@ -769,7 +769,7 @@ export const CourierManager: React.FC = () => {
                           }
                           className="rounded text-emerald-600 focus:ring-emerald-500"
                         />
-                        <span className="text-gray-700">ঢাকার ভেতরের অর্ডারে অটো নির্ধারণ</span>
+                        <span className="text-gray-700">চট্টগ্রামের ভেতরের অর্ডারে অটো নির্ধারণ</span>
                       </label>
                       <label className="flex items-center space-x-2 cursor-pointer">
                         <input
@@ -781,7 +781,7 @@ export const CourierManager: React.FC = () => {
                           }
                           className="rounded text-emerald-600 focus:ring-emerald-500"
                         />
-                        <span className="text-gray-700">ঢাকার বাইরের অর্ডারে অটো নির্ধারণ</span>
+                        <span className="text-gray-700">চট্টগ্রামের বাইরের অর্ডারে অটো নির্ধারণ</span>
                       </label>
                     </div>
 

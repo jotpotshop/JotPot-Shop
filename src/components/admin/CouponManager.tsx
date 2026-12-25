@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   X,
   AlertCircle,
+  History,
 } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { Coupon } from '../../types';
@@ -17,11 +18,11 @@ import { isCouponExpired, isCouponStarted, normalizeCouponCode } from '../../uti
 const EMPTY_FORM = {
   code: '',
   discountType: 'fixed' as 'percentage' | 'fixed',
-  discountValue: '100',
-  minPurchase: '500',
+  discountValue: '',
+  minPurchase: '0',
   maxDiscount: '',
   startDate: '',
-  expiryDate: '2026-12-31',
+  expiryDate: '',
   usageLimit: '',
   perCustomerUsageLimit: '',
   applicableCategories: [] as string[],
@@ -34,6 +35,7 @@ const EMPTY_FORM = {
 export const CouponManager: React.FC = () => {
   const {
     coupons,
+    orders,
     categories,
     addCoupon,
     updateCoupon,
@@ -48,6 +50,14 @@ export const CouponManager: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<string | null>(null);
+
+  const getCouponOrders = (code: string) => {
+    const normalized = normalizeCouponCode(code);
+    return orders.filter(
+      o => !o.isDeleted && o.couponCode && normalizeCouponCode(o.couponCode) === normalized
+    );
+  };
 
   const openCreateModal = () => {
     setEditingCode(null);
@@ -336,6 +346,15 @@ export const CouponManager: React.FC = () => {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setHistoryTarget(c.code)}
+                      className="bg-white hover:bg-[#faf9f7] border border-[#e6e3dd] text-gray-700 font-bold px-2 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer"
+                      title="ব্যবহারের ইতিহাস"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>ইতিহাস</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEditModal(c)}
                       className="bg-white hover:bg-[#faf9f7] border border-[#e6e3dd] text-[#111827] font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer"
                     >
@@ -608,6 +627,95 @@ export const CouponManager: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Usage History Modal (real orders only) */}
+      {historyTarget && (() => {
+        const matchedOrders = getCouponOrders(historyTarget);
+        const totalDiscountGiven = matchedOrders.reduce((sum, o) => sum + (Number(o.discount) || 0), 0);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 overflow-y-auto"
+            onClick={e => {
+              if (e.target === e.currentTarget) setHistoryTarget(null);
+            }}
+          >
+            <div className="bg-white rounded-2xl w-full max-w-2xl shadow-lg border border-[#e6e3dd] overflow-hidden my-auto max-h-[90dvh] flex flex-col">
+              <div className="px-5 py-4 bg-[#111827] text-white flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="font-bold text-sm flex items-center gap-2">
+                    <History className="w-4 h-4" />
+                    <span>ব্যবহারের ইতিহাস: {historyTarget}</span>
+                  </h3>
+                  <p className="text-[11px] text-gray-300 mt-0.5 tabular-nums">
+                    মোট ব্যবহার: {matchedOrders.length}টি অর্ডার
+                    {matchedOrders.length > 0 ? ` • মোট ছাড়: ${formatPrice(totalDiscountGiven)}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHistoryTarget(null)}
+                  className="p-1.5 text-gray-300 hover:text-white rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto">
+                {matchedOrders.length === 0 ? (
+                  <div className="py-10 text-center space-y-1.5 text-xs">
+                    <Tag className="w-7 h-7 text-gray-300 mx-auto" />
+                    <p className="font-bold text-[#111827]">এই কুপনটি এখনো কোনো অর্ডারে ব্যবহার হয়নি</p>
+                    <p className="text-gray-500">
+                      গ্রাহক চেকআউটে সঠিক কোড ব্যবহার করে অর্ডার করলে এখানে বাস্তব অর্ডারের তালিকা দেখাবে।
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-[#e6e3dd] rounded-xl">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-[#faf9f7] border-b border-[#e6e3dd] text-gray-600 font-bold">
+                          <th className="py-2.5 px-3">অর্ডার আইডি</th>
+                          <th className="py-2.5 px-3">গ্রাহক</th>
+                          <th className="py-2.5 px-3">তারিখ</th>
+                          <th className="py-2.5 px-3 text-right">মোট</th>
+                          <th className="py-2.5 px-3 text-right">ছাড়</th>
+                          <th className="py-2.5 px-3">স্ট্যাটাস</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e6e3dd] tabular-nums">
+                        {matchedOrders.map(order => (
+                          <tr key={order.id} className="hover:bg-[#faf9f7]/60">
+                            <td className="py-2.5 px-3 font-mono font-bold text-[#111827] whitespace-nowrap">
+                              {order.id}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold text-[#111827]">{order.customerName}</div>
+                              <div className="text-[11px] text-gray-500">{order.phone}</div>
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-600 whitespace-nowrap">
+                              {order.orderDate ? String(order.orderDate).slice(0, 10) : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-semibold text-[#111827] whitespace-nowrap">
+                              {formatPrice(order.totalAmount)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold text-[#15803d] whitespace-nowrap">
+                              −{formatPrice(order.discount)}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#faf9f7] border border-[#e6e3dd] text-gray-700">
+                                {order.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
