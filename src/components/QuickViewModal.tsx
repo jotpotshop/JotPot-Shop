@@ -20,6 +20,7 @@ import { getLocalizedProductDescription, getLocalizedProductName } from '../util
 import { renderFormattedDescription } from '../utils/sanitizeHtml';
 import { buildProductUrl, navigateTo } from '../utils/navigation';
 import { PriceDisplay } from './PriceDisplay';
+import { normalizeProductDeliveryText } from '../utils/deliveryTime';
 
 export const QuickViewModal: React.FC = () => {
   const {
@@ -35,6 +36,7 @@ export const QuickViewModal: React.FC = () => {
     toggleWishlist,
     isInWishlist,
     products,
+    deliverySettings,
   } = useShop();
 
   const [selectedImgIdx, setSelectedImgIdx] = useState(0);
@@ -200,7 +202,13 @@ export const QuickViewModal: React.FC = () => {
             <div className="bg-[#faf9f7] rounded-xl p-4 space-y-2.5 border border-[#e6e3dd] text-xs text-gray-700">
               <div className="flex items-center gap-2.5 text-[#111827] font-medium">
                 <Truck className="w-4 h-4 text-[#15803d] shrink-0" />
-                <span>{language === 'bn' ? product.deliveryDaysBn : product.deliveryDays}</span>
+                <span>
+                  {normalizeProductDeliveryText(
+                    language === 'bn' ? product.deliveryDaysBn || product.deliveryDays : product.deliveryDays || product.deliveryDaysBn,
+                    deliverySettings,
+                    language
+                  )}
+                </span>
               </div>
               <div className="flex items-center gap-2.5">
                 <RotateCcw className="w-4 h-4 text-[#15803d] shrink-0" />

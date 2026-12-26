@@ -108,6 +108,7 @@ import {
   fetchSeoSettingsFromFirestore,
   saveLiveChatSettingsToFirestore,
   fetchLiveChatSettingsFromFirestore,
+  subscribeToLiveChatSettings,
   saveHomepageSectionsToFirestore,
   fetchHomepageSectionsFromFirestore,
   saveOrderSettingsToFirestore,
@@ -172,6 +173,11 @@ import {
   generateSafeOrderId,
   inferDeliveryZone,
 } from '../utils/cart';
+import {
+  createClientMessageId,
+  dedupeMessages,
+  mergeConversationsSafely,
+} from '../utils/liveChat';
 
 export const FREE_DELIVERY_THRESHOLD = 1500;
 export const INSIDE_CITY_DELIVERY = 60;
@@ -334,17 +340,46 @@ interface ShopContextType {
   updateCustomerProfile: (updates: { name: string; phone: string; email?: string }) => Promise<FirestoreWriteResult>;
   updateCustomerStatus: (customerId: string, status: 'active' | 'disabled') => Promise<FirestoreWriteResult>;
 
-  // Omnichannel Conversations & AI Assistant
+  // Omnichannel Conversations & Support
   conversations: UnifiedConversation[];
   activeChatConversationId: string | null;
   setActiveChatConversationId: (id: string | null) => void;
-  sendCustomerChatMessage: (text: string, channel?: MessageChannel, customerDetails?: { name?: string; phone?: string; email?: string }) => void;
-  replyToConversation: (conversationId: string, replyText: string, staffName?: string, attachedProductId?: string) => void;
-  markConversationAsRead: (conversationId: string) => void;
-  updateConversationStatus: (conversationId: string, status: 'open' | 'resolved' | 'waiting') => void;
-  assignConversationStaff: (conversationId: string, staffId: string, staffName: string) => void;
-  requestHumanHandover: (channel?: MessageChannel) => void;
-  toggleAiSalesAgent: (enabled?: boolean) => void;
+  sendCustomerChatMessage: (
+    text: string,
+    channel?: MessageChannel,
+    customerDetails?: {
+      name?: string;
+      phone?: string;
+      email?: string;
+      clientMessageId?: string;
+      attachmentUrl?: string;
+      attachmentName?: string;
+      attachmentType?: string;
+      skipAutomatedReply?: boolean;
+    }
+  ) => Promise<FirestoreWriteResult>;
+  replyToConversation: (
+    conversationId: string,
+    replyText: string,
+    staffName?: string,
+    attachedProductId?: string,
+    clientMessageId?: string
+  ) => Promise<FirestoreWriteResult>;
+  markConversationAsRead: (conversationId: string) => Promise<FirestoreWriteResult>;
+  updateConversationStatus: (
+    conversationId: string,
+    status: 'open' | 'resolved' | 'waiting'
+  ) => Promise<FirestoreWriteResult>;
+  assignConversationStaff: (
+    conversationId: string,
+    staffId: string,
+    staffName: string
+  ) => Promise<FirestoreWriteResult>;
+  requestHumanHandover: (
+    channel?: MessageChannel,
+    customReasonText?: string
+  ) => Promise<FirestoreWriteResult>;
+  toggleAiSalesAgent: (enabled?: boolean) => Promise<FirestoreWriteResult>;
 
   // Notifications & Toast
   notifications: UserNotification[];
@@ -641,6 +676,10 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [activeChatConversationId, setActiveChatConversationId] = useState<string | null>(null);
+  const conversationsRef = useRef<UnifiedConversation[]>(conversations);
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
 
   // Admin and Role state
   const [isAdminView, setIsAdminView] = useState<boolean>(false);
@@ -1073,6 +1112,13 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
       .catch(() => {});
 
+    const unsubLiveChatSettings = subscribeToLiveChatSettings(remoteChat => {
+      if (remoteChat) {
+        setLiveChatSettings(prev => ({ ...prev, ...remoteChat }));
+        localStorage.setItem('jps_live_chat_settings', JSON.stringify(remoteChat));
+      }
+    });
+
     fetchHomepageSectionsFromFirestore()
       .then(remoteHome => {
         if (remoteHome) {
@@ -1127,6 +1173,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubPayment();
       unsubDelivery();
       unsubProducts();
+      unsubLiveChatSettings();
       unsubHelpCenter();
       unsubTrustSection();
     };
@@ -1157,15 +1204,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return Array.from(map.values());
     };
 
-    const mergeConversations = (a: UnifiedConversation[], b: UnifiedConversation[]) => {
-      const map = new Map<string, UnifiedConversation>();
-      [...b, ...a].forEach(c => {
-        if (c?.id) {
-          map.set(c.id, c);
-        }
-      });
-      return Array.from(map.values());
-    };
+    const mergeConversations = (a: UnifiedConversation[], b: UnifiedConversation[]) =>
+      mergeConversationsSafely(a, b);
 
     const setupStaffSubscriptions = async () => {
       if (!adminUser) return;
@@ -3843,6 +3883,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('jps_cart');
     localStorage.removeItem('jps_user');
     setActiveChatConversationId(null);
+    setConversations([]);
+    conversationsRef.current = [];
+    try {
+      localStorage.removeItem('jps_unified_conversations');
+    } catch {}
     logoutFirebaseAuth().catch(() => {});
     setUser({ isLoggedIn: false, name: '', phone: '', email: '', uid: undefined });
   };
@@ -4018,140 +4063,204 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true };
   };
 
-  // Toggle AI Sales Agent
-  const toggleAiSalesAgent = (enabled?: boolean) => {
+  // Toggle Automated Support Reply (backward-compatible key: enableAiSalesAgent)
+  const toggleAiSalesAgent = async (enabled?: boolean): Promise<FirestoreWriteResult> => {
     const nextVal = enabled !== undefined ? enabled : !liveChatSettings.enableAiSalesAgent;
-    updateLiveChatSettings({ enableAiSalesAgent: nextVal });
+    return updateLiveChatSettings({ enableAiSalesAgent: nextVal });
   };
 
-  // Send Customer Chat Message (Omnichannel)
-  const sendCustomerChatMessage = (
+  // Send Customer Chat Message (strictly UID-isolated, deduplicated, real Firestore confirmation)
+  const sendCustomerChatMessage = async (
     text: string,
     channel: MessageChannel = 'livechat',
-    customerDetails?: { name?: string; phone?: string; email?: string }
-  ) => {
-    const custName = customerDetails?.name || user.name || 'গ্রাহক (Customer)';
-    const custPhone = customerDetails?.phone || user.phone || '017XXXXXXXX';
-    const custEmail = customerDetails?.email || user.email || '';
+    customerDetails?: {
+      name?: string;
+      phone?: string;
+      email?: string;
+      clientMessageId?: string;
+      attachmentUrl?: string;
+      attachmentName?: string;
+      attachmentType?: string;
+      skipAutomatedReply?: boolean;
+    }
+  ): Promise<FirestoreWriteResult> => {
+    const cleanText = String(text || '').trim();
+    const hasAttachment = Boolean(customerDetails?.attachmentUrl);
+    if (!cleanText && !hasAttachment) {
+      return { success: false, error: 'খালি মেসেজ পাঠানো যাবে না।' };
+    }
+
+    if (!user.isLoggedIn || !user.uid) {
+      return {
+        success: false,
+        error:
+          language === 'bn'
+            ? 'সরাসরি চ্যাটে মেসেজ পাঠাতে অনুগ্রহ করে লগইন করুন।'
+            : 'Please sign in to send live chat messages.',
+      };
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        success: false,
+        error:
+          language === 'bn'
+            ? 'ইন্টারনেট সংযোগ নেই। সংযোগ ফিরে এলে আবার চেষ্টা করুন।'
+            : 'You are offline. Please reconnect and retry.',
+      };
+    }
+
+    const currentCustUid = user.uid;
+    const custName = (customerDetails?.name || user.name || 'গ্রাহক').trim();
+    const custPhone = (customerDetails?.phone || user.phone || '').trim();
+    const custEmail = (customerDetails?.email || user.email || '').trim();
     const now = new Date();
+    const nowIso = now.toISOString();
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const clientMsgId = customerDetails?.clientMessageId || createClientMessageId('cust');
 
     const newMsg: UnifiedMessage = {
-      id: `msg-${Date.now()}`,
+      id: clientMsgId,
+      clientMessageId: clientMsgId,
       sender: 'customer',
       senderName: custName,
-      text,
+      isAutomated: false,
+      text: cleanText || (customerDetails?.attachmentName ? `[ছবি: ${customerDetails.attachmentName}]` : '[ছবি]'),
       timestamp: timeStr,
+      createdAt: nowIso,
+      status: 'sent',
+      ...(customerDetails?.attachmentUrl ? { attachmentUrl: customerDetails.attachmentUrl } : {}),
+      ...(customerDetails?.attachmentName ? { attachmentName: customerDetails.attachmentName } : {}),
+      ...(customerDetails?.attachmentType ? { attachmentType: customerDetails.attachmentType } : {}),
     };
 
-    const currentCustUid =
-      user.uid ||
-      registeredCustomers.find(c => c.phone === custPhone || (c.email && c.email.toLowerCase() === custEmail.toLowerCase()))?.id ||
-      undefined;
+    const currentList = conversationsRef.current;
+    const existing = currentList.find(
+      c => c.channel === channel && c.customerUid === currentCustUid
+    );
 
-    setConversations(prev => {
-      const existingIdx = prev.findIndex(
-        c =>
-          c.channel === channel &&
-          ((currentCustUid && c.customerUid === currentCustUid) ||
-            (c.customerPhone && c.customerPhone === custPhone) ||
-            (c.customerName && c.customerName === custName))
-      );
+    const targetConvId = existing?.id || `conv-${currentCustUid}`;
+    const alreadyExists = Boolean(
+      existing?.messages?.some(m => m.id === clientMsgId || m.clientMessageId === clientMsgId)
+    );
 
-      let updatedList: UnifiedConversation[];
-      let targetConvId: string;
-      let targetConvObj: UnifiedConversation;
+    const nextStatus: UnifiedConversation['status'] =
+      existing?.status === 'waiting' ? 'waiting' : 'open';
 
-      if (existingIdx >= 0) {
-        const existing = prev[existingIdx];
-        const updatedConv: UnifiedConversation = {
+    const optimisticConv: UnifiedConversation = existing
+      ? {
           ...existing,
-          customerUid: existing.customerUid || currentCustUid,
-          unreadCount: existing.unreadCount + 1,
-          lastMessage: text,
+          customerUid: currentCustUid,
+          customerName: custName || existing.customerName,
+          customerPhone: custPhone || existing.customerPhone,
+          customerEmail: custEmail || existing.customerEmail,
+          unreadCount: alreadyExists ? existing.unreadCount : (existing.unreadCount || 0) + 1,
+          lastMessage: newMsg.text,
           lastMessageTime: 'এইমাত্র',
-          status: 'open',
-          messages: [...existing.messages, newMsg],
-        };
-        targetConvId = existing.id;
-        targetConvObj = updatedConv;
-        updatedList = [updatedConv, ...prev.filter((_, idx) => idx !== existingIdx)];
-      } else {
-        const newConvId = currentCustUid ? `conv-${currentCustUid}` : `conv-${channel}-${Date.now()}`;
-        targetConvId = newConvId;
-        const newConv: UnifiedConversation = {
-          id: newConvId,
+          updatedAt: nowIso,
+          status: nextStatus,
+          messages: dedupeMessages([...(existing.messages || []), { ...newMsg, status: 'sending' }]),
+        }
+      : {
+          id: targetConvId,
           customerUid: currentCustUid,
           channel,
           customerName: custName,
-          customerPhone: custPhone,
-          customerEmail: custEmail,
+          ...(custPhone ? { customerPhone: custPhone } : {}),
+          ...(custEmail ? { customerEmail: custEmail } : {}),
           unreadCount: 1,
-          lastMessage: text,
+          lastMessage: newMsg.text,
           lastMessageTime: 'এইমাত্র',
+          updatedAt: nowIso,
           status: 'open',
-          messages: [newMsg],
+          messages: [{ ...newMsg, status: 'sending' }],
         };
-        targetConvObj = newConv;
-        updatedList = [newConv, ...prev];
-      }
 
-      saveSingleConversationToFirestore(targetConvObj, custEmail || 'customer@jotpotshop.com').catch(() => {});
+    const persistedConv: UnifiedConversation = {
+      ...optimisticConv,
+      messages: dedupeMessages([...(existing?.messages || []), newMsg]),
+    };
 
-      // If AI Sales Assistant is ON, AI generates smart conversational response via server-side Gemini
-      if (liveChatSettings.enableAiSalesAgent !== false) {
-        const currentConv = updatedList.find(c => c.id === targetConvId);
-        const history = (currentConv?.messages || []).slice(-6).map(m => ({
-          sender: m.sender as 'customer' | 'ai' | 'staff',
-          text: m.text,
+    // Show optimistic sending state immediately
+    setConversations(prev => mergeConversationsSafely([optimisticConv], prev));
+
+    // Persist to Firestore (NO side effects inside state updater, NO silent swallow!)
+    const saveRes = await saveSingleConversationToFirestore(
+      persistedConv,
+      custEmail || 'customer@jotpotshop.com'
+    );
+
+    if (!saveRes.success) {
+      const failedConv: UnifiedConversation = {
+        ...optimisticConv,
+        messages: optimisticConv.messages.map(m =>
+          m.id === clientMsgId || m.clientMessageId === clientMsgId
+            ? { ...m, status: 'failed' }
+            : m
+        ),
+      };
+      setConversations(prev => mergeConversationsSafely([failedConv], prev));
+      return saveRes;
+    }
+
+    setConversations(prev => mergeConversationsSafely([persistedConv], prev));
+
+    // Trigger automated first-response support only when enabled, not waiting for human, and text query exists
+    const shouldTryAutomated =
+      !customerDetails?.skipAutomatedReply &&
+      liveChatSettings.enableAiSalesAgent !== false &&
+      persistedConv.status !== 'waiting' &&
+      Boolean(cleanText);
+
+    if (shouldTryAutomated) {
+      const history = persistedConv.messages.slice(-6).map(m => ({
+        sender: m.sender as 'customer' | 'ai' | 'staff',
+        text: m.text,
+      }));
+
+      const productsCatalog = products
+        .filter(p => p.isPublished !== false)
+        .slice(0, 35)
+        .map(p => ({
+          id: p.id,
+          name: p.name,
+          nameBn: p.nameBn,
+          category: p.category,
+          subcategory: p.subcategory,
+          price: p.price,
+          oldPrice: p.oldPrice,
+          stock: p.stock,
+          description: p.description?.slice(0, 160),
+          image: p.images?.[0],
+          colors: p.colors?.slice(0, 6),
+          sizes: p.sizes?.slice(0, 6),
         }));
 
-        const productsCatalog = products
-          .filter(p => p.isPublished !== false)
-          .slice(0, 35)
-          .map(p => ({
-            id: p.id,
-            name: p.name,
-            nameBn: p.nameBn,
-            category: p.category,
-            subcategory: p.subcategory,
-            price: p.price,
-            oldPrice: p.oldPrice,
-            stock: p.stock,
-            description: p.description?.slice(0, 160),
-            image: p.images?.[0],
-            colors: p.colors?.slice(0, 6),
-            sizes: p.sizes?.slice(0, 6),
-          }));
+      const ownCustomerOrders = orders
+        .filter(o => !o.isDeleted && o.customerUid === currentCustUid)
+        .slice(0, 5)
+        .map(o => ({
+          orderId: o.id,
+          status: o.status,
+          totalAmount: o.totalAmount,
+          paymentMethod: o.paymentMethod,
+          paymentStatus: o.paymentStatus,
+          trackingNumber: o.trackingNumber !== 'PENDING' ? o.trackingNumber : undefined,
+          courier: o.courier,
+          trackingUrl: o.courierInfo?.trackingUrl,
+          orderDate: o.orderDate,
+        }));
 
-        // STRICT ORDER ISOLATION: Only authenticated customer's own UID-matched non-deleted orders!
-        const ownCustomerOrders =
-          user.isLoggedIn && user.uid
-            ? orders
-                .filter(o => !o.isDeleted && o.customerUid === user.uid)
-                .slice(0, 5)
-                .map(o => ({
-                  orderId: o.id,
-                  status: o.status,
-                  totalAmount: o.totalAmount,
-                  paymentMethod: o.paymentMethod,
-                  paymentStatus: o.paymentStatus,
-                  trackingNumber: o.trackingNumber !== 'PENDING' ? o.trackingNumber : undefined,
-                  courier: o.courier,
-                  trackingUrl: o.courierInfo?.trackingUrl,
-                  orderDate: o.orderDate,
-                }))
-            : [];
-
-        fetch('/api/ai-chat', {
+      try {
+        const res = await fetch('/api/ai-chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            message: text,
+            message: cleanText,
             conversationHistory: history,
             customerInfo: {
               name: custName,
-              isAuthenticated: Boolean(user.isLoggedIn && user.uid),
+              isAuthenticated: true,
             },
             customerOrders: ownCustomerOrders,
             cartSummary: {
@@ -4177,269 +4286,373 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 '৩–৫ দিন',
               freeDeliveryThreshold: getEffectiveFreeDeliveryThreshold(deliverySettings),
               chattogramFreeDeliveryOffer: deliverySettings.chattogramFreeDeliveryOffer,
-              businessHours: helpCenterSettings.businessHoursBn,
+              businessHours: liveChatSettings.supportHours || helpCenterSettings.businessHoursBn,
             },
           }),
-        })
-          .then(async res => {
-            const data = (await res.json().catch(() => null)) as Record<string, any> | null;
-            if (!res.ok || !data) {
-              throw new Error(String(data?.reply || data?.error || `HTTP ${res.status}`));
-            }
-            return data;
-          })
-          .then((data: any) => {
-            const replyText =
-              data.reply ||
-              'আমি JotPotShop এআই সহকারী। আপনাকে কীভাবে সাহায্য করতে পারি?';
-            const aiMsg: UnifiedMessage = {
-              id: `msg-ai-${Date.now()}`,
-              sender: 'ai',
-              senderName: liveChatSettings.aiSalesAgentName || 'ঝটপট এআই সহকারী',
-              text: replyText,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              productId: data.suggestedProduct?.id,
-              productName: data.suggestedProduct?.name,
-              productPrice: data.suggestedProduct?.price,
-              productImage: data.suggestedProduct?.image,
-              suggestedProducts: Array.isArray(data.suggestedProducts) ? data.suggestedProducts : undefined,
-              proposedBagAction: data.proposedBagAction || undefined,
-              openBag: Boolean(data.openBag),
-              openCheckout: Boolean(data.openCheckout),
-              isHandoverNotice: Boolean(data.transferToHuman),
-              isError: Boolean(data.aiUnavailable),
-            };
+        });
 
-            setConversations(current =>
-              current.map(c => {
-                if (c.id !== targetConvId) return c;
-                const updatedConv: UnifiedConversation = {
-                  ...c,
-                  lastMessage: replyText,
-                  lastMessageTime: 'এইমাত্র',
-                  status: data.transferToHuman ? 'waiting' : c.status,
-                  messages: [...c.messages, aiMsg],
-                };
-                saveSingleConversationToFirestore(updatedConv, custEmail || 'ai@jotpotshop.com').catch(() => {});
-                return updatedConv;
-              })
-            );
-          })
-          .catch((err: any) => {
-            const errorText =
-              typeof err?.message === 'string' && err.message.length > 15 && !err.message.startsWith('HTTP ')
-                ? err.message
-                : `দুঃখিত, এই মুহূর্তে এআই সহকারী সংযোগ করতে পারেনি। অনুগ্রহ করে পুনরায় চেষ্টা করুন, "মানুষের সাথে কথা বলুন" বাটনে ক্লিক করুন অথবা হটলাইনে (${websiteSettings.hotline || '01800-568768'}) কল করুন।`;
-            const errMsg: UnifiedMessage = {
-              id: `msg-ai-err-${Date.now()}`,
-              sender: 'ai',
-              senderName: liveChatSettings.aiSalesAgentName || 'ঝটপট এআই সহকারী',
-              text: errorText,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              isError: true,
-            };
-            setConversations(current =>
-              current.map(c => {
-                if (c.id !== targetConvId) return c;
-                const updatedConv: UnifiedConversation = {
-                  ...c,
-                  lastMessage: errorText,
-                  lastMessageTime: 'এইমাত্র',
-                  messages: [...c.messages, errMsg],
-                };
-                saveSingleConversationToFirestore(updatedConv, custEmail || 'ai@jotpotshop.com').catch(() => {});
-                return updatedConv;
-              })
-            );
-          });
-      }
+        const data = (await res.json().catch(() => null)) as Record<string, any> | null;
+        if (res.ok && data && data.reply) {
+          const replyNow = new Date();
+          const autoMsg: UnifiedMessage = {
+            id: createClientMessageId('auto'),
+            sender: 'ai',
+            senderName: 'স্বয়ংক্রিয় সহায়তা',
+            isAutomated: true,
+            text: String(data.reply),
+            timestamp: replyNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            createdAt: replyNow.toISOString(),
+            status: 'sent',
+            productId: data.suggestedProduct?.id,
+            productName: data.suggestedProduct?.name,
+            productPrice: data.suggestedProduct?.price,
+            productImage: data.suggestedProduct?.image,
+            suggestedProducts: Array.isArray(data.suggestedProducts)
+              ? data.suggestedProducts
+              : undefined,
+            proposedBagAction: data.proposedBagAction || undefined,
+            openBag: Boolean(data.openBag),
+            openCheckout: Boolean(data.openCheckout),
+            isHandoverNotice: Boolean(data.transferToHuman),
+            isError: Boolean(data.aiUnavailable),
+          };
 
-      if (adminUser || isCurrentUserStaffEmail()) {
-        saveConversationsToFirestore(updatedList, adminUser?.email || MASTER_SUPER_ADMIN_EMAIL).catch(() => {});
+          const latestConv =
+            conversationsRef.current.find(c => c.id === targetConvId) || persistedConv;
+          const withAutoReply: UnifiedConversation = {
+            ...latestConv,
+            lastMessage: autoMsg.text,
+            lastMessageTime: 'এইমাত্র',
+            updatedAt: replyNow.toISOString(),
+            status: data.transferToHuman ? 'waiting' : latestConv.status,
+            messages: dedupeMessages([...(latestConv.messages || []), autoMsg]),
+          };
+          setConversations(prev => mergeConversationsSafely([withAutoReply], prev));
+          await saveSingleConversationToFirestore(
+            withAutoReply,
+            custEmail || 'support@jotpotshop.com'
+          );
+        } else if (res.status === 503 || res.status === 429 || !res.ok) {
+          // Honest escalation — NEVER fabricate a fake support answer when backend fails
+          const fallbackNow = new Date();
+          const noticeText =
+            (data && typeof data.reply === 'string' && data.reply) ||
+            `আপনার বার্তাটি আমাদের কাস্টমার সাপোর্ট টিমের কাছে সংরক্ষিত হয়েছে। স্বয়ংক্রিয় উত্তর এই মুহূর্তে চালু না থাকায় একজন প্রতিনিধি শীঘ্রই এখানে উত্তর দেবেন। জরুরি প্রয়োজনে কল করুন: ${websiteSettings.hotline || '01800-568768'}।`;
+          const noticeMsg: UnifiedMessage = {
+            id: createClientMessageId('notice'),
+            sender: 'ai',
+            senderName: 'সাপোর্ট নোটিশ',
+            isAutomated: true,
+            text: noticeText,
+            timestamp: fallbackNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            createdAt: fallbackNow.toISOString(),
+            status: 'sent',
+            isHandoverNotice: true,
+          };
+          const latestConv =
+            conversationsRef.current.find(c => c.id === targetConvId) || persistedConv;
+          const withNotice: UnifiedConversation = {
+            ...latestConv,
+            status: 'waiting',
+            updatedAt: fallbackNow.toISOString(),
+            messages: dedupeMessages([...(latestConv.messages || []), noticeMsg]),
+          };
+          setConversations(prev => mergeConversationsSafely([withNotice], prev));
+          await saveSingleConversationToFirestore(
+            withNotice,
+            custEmail || 'support@jotpotshop.com'
+          );
+        }
+      } catch {
+        // Network error talking to automated reply — customer's message is already safely saved!
+        const errNow = new Date();
+        const noticeMsg: UnifiedMessage = {
+          id: createClientMessageId('notice'),
+          sender: 'ai',
+          senderName: 'সাপোর্ট নোটিশ',
+          isAutomated: true,
+          text: `আপনার বার্তাটি সংরক্ষিত হয়েছে। আমাদের সাপোর্ট টিম শীঘ্রই এখানে উত্তর দেবেন।`,
+          timestamp: errNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          createdAt: errNow.toISOString(),
+          status: 'sent',
+          isHandoverNotice: true,
+        };
+        const latestConv =
+          conversationsRef.current.find(c => c.id === targetConvId) || persistedConv;
+        const withNotice: UnifiedConversation = {
+          ...latestConv,
+          status: 'waiting',
+          updatedAt: errNow.toISOString(),
+          messages: dedupeMessages([...(latestConv.messages || []), noticeMsg]),
+        };
+        setConversations(prev => mergeConversationsSafely([withNotice], prev));
+        saveSingleConversationToFirestore(
+          withNotice,
+          custEmail || 'support@jotpotshop.com'
+        ).catch(() => {});
       }
-      return updatedList;
-    });
+    }
+
+    return { success: true };
   };
 
-  // Staff / Admin Reply to Conversation
-  const replyToConversation = (
+  // Staff / Admin Reply to Conversation (FIXED: sets status='open', labels real human staff, real Firestore result!)
+  const replyToConversation = async (
     conversationId: string,
     replyText: string,
     staffName?: string,
-    attachedProductId?: string
-  ) => {
-    if (!replyText.trim()) return;
-    const author = staffName || adminUser?.name || 'স্টাফ সাপোর্ট (Staff)';
+    attachedProductId?: string,
+    clientMessageId?: string
+  ): Promise<FirestoreWriteResult> => {
+    const clean = replyText.trim();
+    if (!clean) {
+      return { success: false, error: 'রিপ্লাই মেসেজ খালি হতে পারে না।' };
+    }
+    const existing = conversationsRef.current.find(c => c.id === conversationId);
+    if (!existing) {
+      return { success: false, error: 'কথোপকথনটি পাওয়া যায়নি।' };
+    }
+
+    const author = staffName || adminUser?.name || 'কাস্টমার সাপোর্ট টিম';
+    const roleLabel = adminUser?.role || 'STAFF';
     const activeEmail = adminUser?.email || MASTER_SUPER_ADMIN_EMAIL;
     const now = new Date();
+    const nowIso = now.toISOString();
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-    const attachedProd = attachedProductId ? products.find(p => p.id === attachedProductId) : undefined;
+    const attachedProd = attachedProductId
+      ? products.find(p => p.id === attachedProductId)
+      : undefined;
+    const msgId = clientMessageId || createClientMessageId('staff');
 
     const newReply: UnifiedMessage = {
-      id: `msg-staff-${Date.now()}`,
+      id: msgId,
+      clientMessageId: msgId,
       sender: 'staff',
       senderName: author,
-      text: replyText.trim(),
+      senderRole: roleLabel,
+      isAutomated: false,
+      text: clean,
       timestamp: timeStr,
-      productId: attachedProd?.id,
-      productName: attachedProd?.nameBn || attachedProd?.name,
-      productPrice: attachedProd?.price,
-      productImage: attachedProd?.images?.[0],
+      createdAt: nowIso,
+      status: 'sent',
+      ...(attachedProd
+        ? {
+            productId: attachedProd.id,
+            productName: attachedProd.nameBn || attachedProd.name,
+            productPrice: attachedProd.price,
+            productImage: attachedProd.images?.[0],
+          }
+        : {}),
     };
 
-    setConversations(prev => {
-      const next: UnifiedConversation[] = prev.map(c => {
-        if (c.id === conversationId) {
-          const updated: UnifiedConversation = {
-            ...c,
-            unreadCount: 0,
-            lastMessage: replyText.trim(),
-            lastMessageTime: 'এইমাত্র',
-            status: 'waiting' as const,
-            messages: [...c.messages, newReply],
-          };
-          saveSingleConversationToFirestore(updated, activeEmail).catch(() => {});
-          return updated;
-        }
-        return c;
-      });
-      saveConversationsToFirestore(next, activeEmail).catch(() => {});
-      return next;
-    });
-  };
+    const updatedConv: UnifiedConversation = {
+      ...existing,
+      unreadCount: 0,
+      lastMessage: clean,
+      lastMessageTime: 'এইমাত্র',
+      updatedAt: nowIso,
+      status: 'open', // Fixed: staff replying means conversation is active/open, NOT waiting!
+      messages: dedupeMessages([...(existing.messages || []), newReply]),
+    };
 
-  const markConversationAsRead = (conversationId: string) => {
-    const activeEmail = adminUser?.email || MASTER_SUPER_ADMIN_EMAIL;
+    const saveRes = await saveSingleConversationToFirestore(updatedConv, activeEmail);
+    if (!saveRes.success) {
+      return saveRes;
+    }
+
     setConversations(prev => {
-      const next = prev.map(c => {
-        if (c.id !== conversationId) return c;
-        const updated = { ...c, unreadCount: 0 };
-        saveSingleConversationToFirestore(updated, activeEmail).catch(() => {});
-        return updated;
-      });
+      const next = mergeConversationsSafely([updatedConv], prev);
       if (adminUser || isCurrentUserStaffEmail()) {
         saveConversationsToFirestore(next, activeEmail).catch(() => {});
       }
       return next;
     });
+    return { success: true };
   };
 
-  const updateConversationStatus = (conversationId: string, status: 'open' | 'resolved' | 'waiting') => {
+  const markConversationAsRead = async (conversationId: string): Promise<FirestoreWriteResult> => {
+    const existing = conversationsRef.current.find(c => c.id === conversationId);
+    if (!existing) return { success: false, error: 'Conversation not found' };
+    if (existing.unreadCount === 0) return { success: true };
+
     const activeEmail = adminUser?.email || MASTER_SUPER_ADMIN_EMAIL;
+    const updated: UnifiedConversation = {
+      ...existing,
+      unreadCount: 0,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const saveRes = await saveSingleConversationToFirestore(updated, activeEmail);
+    if (!saveRes.success) return saveRes;
+
     setConversations(prev => {
-      const next = prev.map(c => {
-        if (c.id !== conversationId) return c;
-        const updated = { ...c, status };
-        saveSingleConversationToFirestore(updated, activeEmail).catch(() => {});
-        return updated;
-      });
+      const next = mergeConversationsSafely([updated], prev);
       if (adminUser || isCurrentUserStaffEmail()) {
         saveConversationsToFirestore(next, activeEmail).catch(() => {});
       }
       return next;
     });
+    return { success: true };
   };
 
-  const assignConversationStaff = (conversationId: string, staffId: string, staffName: string) => {
-    const activeEmail = adminUser?.email || MASTER_SUPER_ADMIN_EMAIL;
+  const updateConversationStatus = async (
+    conversationId: string,
+    status: 'open' | 'resolved' | 'waiting'
+  ): Promise<FirestoreWriteResult> => {
+    const existing = conversationsRef.current.find(c => c.id === conversationId);
+    if (!existing) return { success: false, error: 'Conversation not found' };
+
+    const activeEmail = adminUser?.email || user.email || MASTER_SUPER_ADMIN_EMAIL;
+    const nowIso = new Date().toISOString();
+    const updated: UnifiedConversation = {
+      ...existing,
+      status,
+      updatedAt: nowIso,
+      ...(status === 'resolved'
+        ? { closedAt: nowIso, closedBy: adminUser?.name || user.name || 'Support' }
+        : { closedAt: undefined, closedBy: undefined }),
+    };
+
+    const saveRes = await saveSingleConversationToFirestore(updated, activeEmail);
+    if (!saveRes.success) return saveRes;
+
     setConversations(prev => {
-      const next = prev.map(c => {
-        if (c.id !== conversationId) return c;
-        const updated: UnifiedConversation = {
-          ...c,
-          assignedStaffId: staffId || undefined,
-          assignedStaffName: staffName || undefined,
-        };
-        saveSingleConversationToFirestore(updated, activeEmail).catch(() => {});
-        return updated;
-      });
+      const next = mergeConversationsSafely([updated], prev);
       if (adminUser || isCurrentUserStaffEmail()) {
         saveConversationsToFirestore(next, activeEmail).catch(() => {});
       }
       return next;
     });
+    return { success: true };
   };
 
-  const requestHumanHandover = (channel: MessageChannel = 'livechat') => {
-    const custName = user.name || 'গ্রাহক (Customer)';
+  const assignConversationStaff = async (
+    conversationId: string,
+    staffId: string,
+    staffName: string
+  ): Promise<FirestoreWriteResult> => {
+    const existing = conversationsRef.current.find(c => c.id === conversationId);
+    if (!existing) return { success: false, error: 'Conversation not found' };
+
+    const activeEmail = adminUser?.email || MASTER_SUPER_ADMIN_EMAIL;
+    const updated: UnifiedConversation = {
+      ...existing,
+      assignedStaffId: staffId || undefined,
+      assignedStaffName: staffName || undefined,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const saveRes = await saveSingleConversationToFirestore(updated, activeEmail);
+    if (!saveRes.success) return saveRes;
+
+    setConversations(prev => {
+      const next = mergeConversationsSafely([updated], prev);
+      if (adminUser || isCurrentUserStaffEmail()) {
+        saveConversationsToFirestore(next, activeEmail).catch(() => {});
+      }
+      return next;
+    });
+    return { success: true };
+  };
+
+  const requestHumanHandover = async (
+    channel: MessageChannel = 'livechat',
+    customReasonText?: string
+  ): Promise<FirestoreWriteResult> => {
+    if (!user.isLoggedIn || !user.uid) {
+      return {
+        success: false,
+        error:
+          language === 'bn'
+            ? 'সরাসরি সাপোর্ট টিমের সাথে চ্যাট শুরু করতে লগইন করুন।'
+            : 'Please sign in to start a direct support chat.',
+      };
+    }
+
+    const currentCustUid = user.uid;
+    const custName = user.name || 'গ্রাহক';
     const custPhone = user.phone || '';
     const custEmail = user.email || '';
-    const currentCustUid = user.uid || undefined;
     const now = new Date();
+    const nowIso = now.toISOString();
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const reqId = createClientMessageId('handover-req');
+    const noticeId = createClientMessageId('handover-notice');
 
     const customerReqMsg: UnifiedMessage = {
-      id: `msg-handover-req-${Date.now()}`,
+      id: reqId,
+      clientMessageId: reqId,
       sender: 'customer',
       senderName: custName,
+      isAutomated: false,
       text:
-        language === 'bn'
-          ? 'আমি একজন মানব সাপোর্ট প্রতিনিধির সাথে কথা বলতে চাই।'
-          : 'I would like to speak with a human support agent.',
+        customReasonText?.trim() ||
+        (language === 'bn'
+          ? 'আমি সরাসরি কাস্টমার সাপোর্ট প্রতিনিধির সাথে কথা বলতে চাই।'
+          : 'I would like to speak directly with customer support.'),
       timestamp: timeStr,
+      createdAt: nowIso,
+      status: 'sent',
     };
 
+    const hotlineNote = websiteSettings.hotline
+      ? ` জরুরি প্রয়োজনে কল করুন: ${websiteSettings.hotline}।`
+      : '';
     const noticeMsg: UnifiedMessage = {
-      id: `msg-handover-notice-${Date.now() + 1}`,
+      id: noticeId,
       sender: 'ai',
-      senderName: liveChatSettings.aiSalesAgentName || 'ঝটপট এআই সহকারী',
+      senderName: 'সাপোর্ট নোটিশ',
+      isAutomated: true,
       text:
         language === 'bn'
-          ? `আপনার চ্যাটটি আমাদের মানব সাপোর্ট টিমের অপেক্ষমাণ তালিকায় রাখা হয়েছে। কোনো প্রতিনিধি অনলাইনে থাকলে শীঘ্রই এই চ্যাটেই উত্তর দেবেন। জরুরি সহায়তায় কল করুন: ${websiteSettings.hotline || '01800-568768'}।`
-          : `Your conversation is now waiting for a human support agent. A staff member will reply here when available. For urgent help, call: ${websiteSettings.hotline || '01800-568768'}.`,
+          ? `আপনার বার্তাটি আমাদের কাস্টমার সাপোর্ট টিমের অপেক্ষমাণ তালিকায় রাখা হয়েছে। একজন প্রতিনিধি যুক্ত হলে এই চ্যাটেই উত্তর দেবেন।${hotlineNote}`
+          : `Your conversation is now waiting for a customer support agent. A team member will reply here when available.`,
       timestamp: timeStr,
+      createdAt: nowIso,
+      status: 'sent',
       isHandoverNotice: true,
     };
 
-    setConversations(prev => {
-      const existingIdx = prev.findIndex(
-        c =>
-          c.channel === channel &&
-          ((currentCustUid && c.customerUid === currentCustUid) ||
-            (custPhone && c.customerPhone === custPhone) ||
-            (c.customerName && c.customerName === custName))
-      );
+    const existing = conversationsRef.current.find(
+      c => c.channel === channel && c.customerUid === currentCustUid
+    );
 
-      let updatedList: UnifiedConversation[];
-      let targetConv: UnifiedConversation;
-
-      if (existingIdx >= 0) {
-        const existing = prev[existingIdx];
-        targetConv = {
+    const targetConv: UnifiedConversation = existing
+      ? {
           ...existing,
-          customerUid: existing.customerUid || currentCustUid,
-          unreadCount: existing.unreadCount + 1,
+          customerUid: currentCustUid,
+          unreadCount: (existing.unreadCount || 0) + 1,
           lastMessage: customerReqMsg.text,
           lastMessageTime: 'এইমাত্র',
+          updatedAt: nowIso,
           status: 'waiting',
-          messages: [...existing.messages, customerReqMsg, noticeMsg],
-        };
-        updatedList = [targetConv, ...prev.filter((_, idx) => idx !== existingIdx)];
-      } else {
-        const newConvId = currentCustUid ? `conv-${currentCustUid}` : `conv-${channel}-${Date.now()}`;
-        targetConv = {
-          id: newConvId,
+          messages: dedupeMessages([...(existing.messages || []), customerReqMsg, noticeMsg]),
+        }
+      : {
+          id: `conv-${currentCustUid}`,
           customerUid: currentCustUid,
           channel,
           customerName: custName,
-          customerPhone: custPhone || undefined,
-          customerEmail: custEmail || undefined,
+          ...(custPhone ? { customerPhone: custPhone } : {}),
+          ...(custEmail ? { customerEmail: custEmail } : {}),
           unreadCount: 1,
           lastMessage: customerReqMsg.text,
           lastMessageTime: 'এইমাত্র',
+          updatedAt: nowIso,
           status: 'waiting',
           messages: [customerReqMsg, noticeMsg],
         };
-        updatedList = [targetConv, ...prev];
-      }
 
-      saveSingleConversationToFirestore(targetConv, custEmail || 'customer@jotpotshop.com').catch(() => {});
-      if (adminUser || isCurrentUserStaffEmail()) {
-        saveConversationsToFirestore(updatedList, adminUser?.email || MASTER_SUPER_ADMIN_EMAIL).catch(() => {});
-      }
-      return updatedList;
-    });
+    const saveRes = await saveSingleConversationToFirestore(
+      targetConv,
+      custEmail || 'customer@jotpotshop.com'
+    );
+    if (!saveRes.success) {
+      return saveRes;
+    }
+
+    setConversations(prev => mergeConversationsSafely([targetConv], prev));
+    return { success: true };
   };
 
   const handleSetCurrentRole = (role: UserRole) => {

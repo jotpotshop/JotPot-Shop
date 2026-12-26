@@ -125,6 +125,17 @@ service cloud.firestore {
       allow delete: if isValidId(settingId) && isStaffOrAdmin();
     }
 
+    function isValidConversationPayload(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.channel in ['livechat', 'whatsapp', 'messenger'] &&
+        data.status in ['open', 'waiting', 'resolved'] &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 150 &&
+        (!('messages' in data) || (data.messages is list && data.messages.size() <= 300)) &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40)) &&
+        (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 200)) &&
+        hasNoPasswordFields(data);
+    }
+
     // Customer Live Chat & Omnichannel conversations
     match /conversations/{convId} {
       allow get: if isValidId(convId) && (
@@ -133,13 +144,29 @@ service cloud.firestore {
       );
       allow list: if isStaffOrAdmin() ||
         (isAuthenticated() && existing().customerUid == request.auth.uid);
-      allow create: if isValidId(convId) && hasNoPasswordFields(incoming()) && (
+      allow create: if isValidId(convId) && isValidConversationPayload(incoming()) && (
         isStaffOrAdmin() ||
-        (isAuthenticated() && incoming().customerUid == request.auth.uid)
+        (
+          isAuthenticated() &&
+          incoming().customerUid == request.auth.uid &&
+          incoming().channel == 'livechat' &&
+          !('assignedStaffId' in incoming()) &&
+          !('assignedStaffName' in incoming())
+        )
       );
-      allow update: if isValidId(convId) && hasNoPasswordFields(incoming()) && (
+      allow update: if isValidId(convId) && isValidConversationPayload(incoming()) && (
         isStaffOrAdmin() ||
-        (isAuthenticated() && existing().customerUid == request.auth.uid && incoming().customerUid == request.auth.uid)
+        (
+          isAuthenticated() &&
+          existing().customerUid == request.auth.uid &&
+          incoming().customerUid == request.auth.uid &&
+          incoming().channel == existing().channel &&
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'customerUid',
+            'assignedStaffId',
+            'assignedStaffName'
+          ])
+        )
       );
       allow delete: if isValidId(convId) && isStaffOrAdmin();
 

@@ -139,6 +139,32 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
     setDraftDelivery(prev => ({ ...prev, ...patch }));
   };
 
+  // Draft state for Live Chat & Support settings (saves to Firestore only when Save is clicked)
+  const [liveChatDirty, setLiveChatDirty] = useState(false);
+  const [isSavingLiveChat, setIsSavingLiveChat] = useState(false);
+  const [liveChatStatusMsg, setLiveChatStatusMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [draftLiveChat, setDraftLiveChat] = useState(() => ({
+    ...liveChatSettings,
+    supportOnline: liveChatSettings.supportOnline !== false,
+  }));
+
+  useEffect(() => {
+    if (liveChatDirty) return;
+    setDraftLiveChat({
+      ...liveChatSettings,
+      supportOnline: liveChatSettings.supportOnline !== false,
+    });
+  }, [liveChatSettings, liveChatDirty]);
+
+  const patchDraftLiveChat = (patch: Partial<typeof draftLiveChat>) => {
+    setLiveChatDirty(true);
+    setLiveChatStatusMsg(null);
+    setDraftLiveChat(prev => ({ ...prev, ...patch }));
+  };
+
   // Logo upload state & refs
   const logoInputRef = useRef<HTMLInputElement>(null);
   const mobileLogoInputRef = useRef<HTMLInputElement>(null);
@@ -615,9 +641,31 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
   };
 
   const handleSaveLiveChat = async () => {
-    const res = await updateLiveChatSettings(liveChatSettings);
-    if (res.success) showSaveSuccess();
-    else showSaveError(res.error);
+    setIsSavingLiveChat(true);
+    setLiveChatStatusMsg(null);
+    try {
+      const payload = {
+        ...draftLiveChat,
+        supportOnline: draftLiveChat.supportOnline !== false,
+      };
+      const res = await updateLiveChatSettings(payload);
+      if (res.success) {
+        setLiveChatDirty(false);
+        setLiveChatStatusMsg({
+          type: 'success',
+          text: 'লাইভ চ্যাট ও কাস্টমার সাপোর্ট সেটিংস সফলভাবে সংরক্ষিত হয়েছে।',
+        });
+        showSaveSuccess();
+      } else {
+        setLiveChatStatusMsg({
+          type: 'error',
+          text: res.error || 'সেটিংস সংরক্ষণ ব্যর্থ হয়েছে।',
+        });
+        showSaveError(res.error);
+      }
+    } finally {
+      setIsSavingLiveChat(false);
+    }
   };
 
   const handleSaveHomepage = async () => {
@@ -1522,8 +1570,8 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
               />
               <span className="text-[11px] text-gray-600 mt-1 block">
                 {t(
-                  'ঢাকাসহ চট্টগ্রাম ছাড়া অন্য যেকোনো জেলায় এই চার্জ প্রযোজ্য হবে।',
-                  'Applied automatically for Dhaka and all other districts outside Chattogram.'
+                  'চট্টগ্রাম ছাড়া অন্য যেকোনো জেলায় এই চার্জ প্রযোজ্য হবে।',
+                  'Applied automatically for all districts outside Chattogram.'
                 )}
               </span>
             </div>
@@ -1663,6 +1711,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                 type="text"
                 disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
                 value={draftDelivery.chattogramDays || ''}
+                placeholder="২৪–৪৮ ঘণ্টা"
                 onChange={e => patchDraftDelivery({ chattogramDays: e.target.value })}
                 className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums disabled:opacity-60"
               />
@@ -1675,6 +1724,7 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                 type="text"
                 disabled={currentRole !== 'SUPER_ADMIN' || isSavingDelivery}
                 value={draftDelivery.outsideChattogramDays || draftDelivery.outsideDhakaDays || ''}
+                placeholder="৩–৫ দিন"
                 onChange={e =>
                   patchDraftDelivery({
                     outsideDhakaDays: e.target.value,
@@ -2560,58 +2610,91 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e6e3dd]">
             <div>
               <h3 className="font-bold text-base text-[#111827]">
-                {t('লাইভ চ্যাট, মেসেঞ্জার, হোয়াটসঅ্যাপ ও কল সেটিংস', 'Live Chat, Messenger, WhatsApp & Call')}
+                {t('লাইভ চ্যাট ও কাস্টমার সাপোর্ট সেটিংস', 'Live Chat & Support Settings')}
               </h3>
-              <p className="text-gray-600 text-xs leading-relaxed">ভাসমান কন্টাক্ট উইজেট এবং গ্রাহক সহায়তা চ্যানেলের তথ্য এন্ট্রি করুন</p>
+              <p className="text-gray-600 text-xs leading-relaxed">
+                পরিবর্তন করার পর নিচের/উপরের &quot;সেভ করুন&quot; বাটনে ক্লিক করলে সাথে সাথে ওয়েবসাইটে আপডেট হবে।
+              </p>
             </div>
             <button
-              onClick={handleSaveLiveChat}
-              className="bg-[#881337] hover:bg-[#6d0f2c] text-white font-bold px-4 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors shrink-0"
+              type="button"
+              disabled={isSavingLiveChat}
+              onClick={() => void handleSaveLiveChat()}
+              className="bg-[#15803d] hover:bg-[#166534] disabled:opacity-50 text-white font-bold px-4 py-2 min-h-[38px] rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors shrink-0"
             >
               <Save className="w-4 h-4" />
-              <span>{t('সেভ করুন', 'Save Live Chat')}</span>
+              <span>{isSavingLiveChat ? 'সংরক্ষণ হচ্ছে...' : t('সেভ করুন', 'Save Live Chat')}</span>
             </button>
           </div>
 
-          {/* Master Widget Toggle & Badge Text */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#faf9f7] p-4 rounded-2xl border border-[#e6e3dd]">
-            <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-[#e6e3dd]">
+          {liveChatStatusMsg && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-medium ${
+                liveChatStatusMsg.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-[#15803d]'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {liveChatStatusMsg.text}
+            </div>
+          )}
+
+          {/* Master Widget & Real Online/Offline Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 bg-[#faf9f7] p-4 rounded-2xl border border-[#e6e3dd]">
+            <label className="flex items-center justify-between bg-white p-3 rounded-xl border border-[#e6e3dd] cursor-pointer">
               <div>
-                <span className="font-bold text-[#111827] block">ভাসমান কন্টাক্ট উইজেট (Floating Widget)</span>
-                <span className="text-[10px] text-gray-500">স্ক্রিনের নিচে সরাসরি WhatsApp, Messenger, Call ও চ্যাট অপশন দেখাবে</span>
+                <span className="font-bold text-[#111827] block">ভাসমান সাপোর্ট উইজেট</span>
+                <span className="text-[10px] text-gray-500">ওয়েবসাইটে চ্যাট ও যোগাযোগ বাটন দেখাবে</span>
               </div>
               <input
                 type="checkbox"
-                checked={Boolean(liveChatSettings.enableFloatingButton)}
-                onChange={e => updateLiveChatSettings({ enableFloatingButton: e.target.checked })}
-                className="w-4 h-4 accent-[#881337] rounded cursor-pointer"
+                checked={Boolean(draftLiveChat.enableFloatingButton)}
+                onChange={e => patchDraftLiveChat({ enableFloatingButton: e.target.checked })}
+                className="w-4 h-4 accent-[#15803d] rounded cursor-pointer"
               />
-            </div>
+            </label>
 
-            <div className="bg-white p-3 rounded-xl border border-[#e6e3dd]">
-              <label className="block font-bold text-[#111827] mb-1">উইজেট কলআউট টেক্সট (Callout Tooltip)</label>
+            <label className="flex items-center justify-between bg-white p-3 rounded-xl border border-[#e6e3dd] cursor-pointer">
+              <div>
+                <span className="font-bold text-[#111827] block">সাপোর্ট অনলাইন স্ট্যাটাস</span>
+                <span className="text-[10px] text-gray-500">
+                  {draftLiveChat.supportOnline !== false ? 'অনলাইনে আছি দেখাবে' : 'অফলাইন দেখাবে'}
+                </span>
+              </div>
               <input
-                type="text"
-                value={liveChatSettings.widgetCalloutTextBn || ''}
-                onChange={e => updateLiveChatSettings({ widgetCalloutTextBn: e.target.value })}
-                placeholder="সাহায্য প্রয়োজন? চ্যাট করুন"
-                className="w-full bg-[#faf9f7] border border-[#e6e3dd] rounded-lg p-2 text-xs font-semibold"
+                type="checkbox"
+                checked={draftLiveChat.supportOnline !== false}
+                onChange={e => patchDraftLiveChat({ supportOnline: e.target.checked })}
+                className="w-4 h-4 accent-[#15803d] rounded cursor-pointer"
               />
-            </div>
+            </label>
+
+            <label className="flex items-center justify-between bg-white p-3 rounded-xl border border-[#e6e3dd] cursor-pointer">
+              <div>
+                <span className="font-bold text-[#111827] block">স্বয়ংক্রিয় প্রাথমিক উত্তর</span>
+                <span className="text-[10px] text-gray-500">পণ্য ও ডেলিভারির সাধারণ প্রশ্নে উত্তর দেয়</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(draftLiveChat.enableAiSalesAgent)}
+                onChange={e => patchDraftLiveChat({ enableAiSalesAgent: e.target.checked })}
+                className="w-4 h-4 accent-[#15803d] rounded cursor-pointer"
+              />
+            </label>
           </div>
 
           {/* Channel 1: WhatsApp */}
           <div className="p-4 rounded-2xl border border-[#e6e3dd] bg-[#faf9f7] space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
-              <h4 className="font-bold text-[#111827] text-sm">১. হোয়াটসঅ্যাপ সাপোর্ট চ্যানেল (WhatsApp)</h4>
+              <h4 className="font-bold text-[#111827] text-sm">১. হোয়াটসঅ্যাপ সাপোর্ট চ্যানেল (WhatsApp)</h4>
               <label className="flex items-center space-x-2 cursor-pointer">
-                <span className={`text-xs font-bold ${liveChatSettings.enableDirectWhatsApp ? 'text-[#15803d]' : 'text-gray-500'}`}>
-                  {liveChatSettings.enableDirectWhatsApp ? 'চালু' : 'বন্ধ'}
+                <span className={`text-xs font-bold ${draftLiveChat.enableDirectWhatsApp ? 'text-[#15803d]' : 'text-gray-500'}`}>
+                  {draftLiveChat.enableDirectWhatsApp ? 'চালু' : 'বন্ধ'}
                 </span>
                 <input
                   type="checkbox"
-                  checked={Boolean(liveChatSettings.enableDirectWhatsApp)}
-                  onChange={e => updateLiveChatSettings({ enableDirectWhatsApp: e.target.checked })}
+                  checked={Boolean(draftLiveChat.enableDirectWhatsApp)}
+                  onChange={e => patchDraftLiveChat({ enableDirectWhatsApp: e.target.checked })}
                   className="w-4 h-4 accent-[#15803d] rounded"
                 />
               </label>
@@ -2619,21 +2702,21 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">হোয়াটসঅ্যাপ মোবাইল নম্বর</label>
+                <label className="block font-semibold text-gray-700 mb-1">হোয়াটসঅ্যাপ মোবাইল নম্বর</label>
                 <input
                   type="text"
-                  value={liveChatSettings.whatsappNumber || ''}
-                  onChange={e => updateLiveChatSettings({ whatsappNumber: e.target.value })}
+                  value={draftLiveChat.whatsappNumber || ''}
+                  onChange={e => patchDraftLiveChat({ whatsappNumber: e.target.value })}
                   placeholder="01XXXXXXXXX"
                   className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-mono tabular-nums"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">হোয়াটসঅ্যাপ প্রি-ফিল্ড মেসেজ টেমপ্লেট</label>
+                <label className="block font-semibold text-gray-700 mb-1">হোয়াটসঅ্যাপ প্রি-ফিল্ড মেসেজ</label>
                 <input
                   type="text"
-                  value={liveChatSettings.whatsappMessageTemplate || ''}
-                  onChange={e => updateLiveChatSettings({ whatsappMessageTemplate: e.target.value })}
+                  value={draftLiveChat.whatsappMessageTemplate || ''}
+                  onChange={e => patchDraftLiveChat({ whatsappMessageTemplate: e.target.value })}
                   className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs"
                 />
               </div>
@@ -2645,13 +2728,13 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
             <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
               <h4 className="font-bold text-[#111827] text-sm">২. ফেসবুক মেসেঞ্জার চ্যানেল (Messenger)</h4>
               <label className="flex items-center space-x-2 cursor-pointer">
-                <span className={`text-xs font-bold ${liveChatSettings.enableMessenger ? 'text-[#15803d]' : 'text-gray-500'}`}>
-                  {liveChatSettings.enableMessenger ? 'চালু' : 'বন্ধ'}
+                <span className={`text-xs font-bold ${draftLiveChat.enableMessenger ? 'text-[#15803d]' : 'text-gray-500'}`}>
+                  {draftLiveChat.enableMessenger ? 'চালু' : 'বন্ধ'}
                 </span>
                 <input
                   type="checkbox"
-                  checked={Boolean(liveChatSettings.enableMessenger)}
-                  onChange={e => updateLiveChatSettings({ enableMessenger: e.target.checked })}
+                  checked={Boolean(draftLiveChat.enableMessenger)}
+                  onChange={e => patchDraftLiveChat({ enableMessenger: e.target.checked })}
                   className="w-4 h-4 accent-[#15803d] rounded"
                 />
               </label>
@@ -2663,27 +2746,26 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
               </label>
               <input
                 type="text"
-                value={liveChatSettings.messengerPageUrlOrId || ''}
-                onChange={e => updateLiveChatSettings({ messengerPageUrlOrId: e.target.value })}
+                value={draftLiveChat.messengerPageUrlOrId || ''}
+                onChange={e => patchDraftLiveChat({ messengerPageUrlOrId: e.target.value })}
                 placeholder="jotpotshop.bd অথবা m.me/jotpotshop.bd"
                 className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-mono"
               />
-              <span className="text-[10px] text-gray-500 mt-1 block">গ্রাহক ক্লিক করলে সরাসরি m.me/{liveChatSettings.messengerPageUrlOrId || 'jotpotshop.bd'} ওপেন হবে</span>
             </div>
           </div>
 
           {/* Channel 3: Direct Call Hotline */}
           <div className="p-4 rounded-2xl border border-[#e6e3dd] bg-[#faf9f7] space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
-              <h4 className="font-bold text-[#111827] text-sm">৩. সরাসরি কল ও কাস্টমার হটলাইন (Direct Call)</h4>
+              <h4 className="font-bold text-[#111827] text-sm">৩. সরাসরি কল ও কাস্টমার হটলাইন</h4>
               <label className="flex items-center space-x-2 cursor-pointer">
-                <span className={`text-xs font-bold ${liveChatSettings.enableDirectCall ? 'text-[#15803d]' : 'text-gray-500'}`}>
-                  {liveChatSettings.enableDirectCall ? 'চালু' : 'বন্ধ'}
+                <span className={`text-xs font-bold ${draftLiveChat.enableDirectCall ? 'text-[#15803d]' : 'text-gray-500'}`}>
+                  {draftLiveChat.enableDirectCall ? 'চালু' : 'বন্ধ'}
                 </span>
                 <input
                   type="checkbox"
-                  checked={Boolean(liveChatSettings.enableDirectCall)}
-                  onChange={e => updateLiveChatSettings({ enableDirectCall: e.target.checked })}
+                  checked={Boolean(draftLiveChat.enableDirectCall)}
+                  onChange={e => patchDraftLiveChat({ enableDirectCall: e.target.checked })}
                   className="w-4 h-4 accent-[#15803d] rounded"
                 />
               </label>
@@ -2693,75 +2775,76 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
               <label className="block font-semibold text-gray-700 mb-1">হটলাইন ফোন নম্বর</label>
               <input
                 type="text"
-                value={liveChatSettings.callHotlineNumber || ''}
-                onChange={e => updateLiveChatSettings({ callHotlineNumber: e.target.value })}
+                value={draftLiveChat.callHotlineNumber || ''}
+                onChange={e => patchDraftLiveChat({ callHotlineNumber: e.target.value })}
                 placeholder="01XXXXXXXXX"
                 className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs font-mono tabular-nums"
               />
             </div>
           </div>
 
-          {/* Channel 4: Live Chat Box & Agent Profile */}
+          {/* Channel 4: Live Chat Window & Greeting */}
           <div className="p-4 rounded-2xl border border-[#e6e3dd] bg-[#faf9f7] space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-[#e6e3dd]">
-              <h4 className="font-bold text-[#111827] text-sm">৪. ওয়েবসাইট লাইভ চ্যাট উইন্ডো (Live Chat Drawer)</h4>
+              <h4 className="font-bold text-[#111827] text-sm">৪. ওয়েবসাইট লাইভ চ্যাট উইন্ডো</h4>
               <label className="flex items-center space-x-2 cursor-pointer">
-                <span className={`text-xs font-bold ${liveChatSettings.enableLiveChat ? 'text-[#15803d]' : 'text-gray-500'}`}>
-                  {liveChatSettings.enableLiveChat ? 'চালু' : 'বন্ধ'}
+                <span className={`text-xs font-bold ${draftLiveChat.enableLiveChat ? 'text-[#15803d]' : 'text-gray-500'}`}>
+                  {draftLiveChat.enableLiveChat ? 'চালু' : 'বন্ধ'}
                 </span>
                 <input
                   type="checkbox"
-                  checked={Boolean(liveChatSettings.enableLiveChat)}
-                  onChange={e => updateLiveChatSettings({ enableLiveChat: e.target.checked })}
-                  className="w-4 h-4 accent-[#881337] rounded"
+                  checked={Boolean(draftLiveChat.enableLiveChat)}
+                  onChange={e => patchDraftLiveChat({ enableLiveChat: e.target.checked })}
+                  className="w-4 h-4 accent-[#15803d] rounded"
                 />
               </label>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">সাপোর্ট এজেন্টের নাম</label>
+                <label className="block font-semibold text-gray-700 mb-1">সাপোর্ট টিম প্রদর্শিত নাম</label>
                 <input
                   type="text"
-                  value={liveChatSettings.agentName || ''}
-                  onChange={e => updateLiveChatSettings({ agentName: e.target.value })}
-                  placeholder="সুমাইয়া (সাপোর্ট স্পেশালিস্ট)"
+                  value={draftLiveChat.agentName || ''}
+                  onChange={e => patchDraftLiveChat({ agentName: e.target.value })}
+                  placeholder="JotPotShop Customer Support"
                   className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">এজেন্ট স্ট্যাটাস টেক্সট</label>
+                <label className="block font-semibold text-gray-700 mb-1">সাপোর্ট সময়সূচি (Working Hours)</label>
                 <input
                   type="text"
-                  value={liveChatSettings.agentStatusText || ''}
-                  onChange={e => updateLiveChatSettings({ agentStatusText: e.target.value })}
-                  placeholder="অনলাইন • সাধারণত ২ মিনিটে উত্তর দেয়"
-                  className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs"
+                  value={draftLiveChat.supportHours || ''}
+                  onChange={e => patchDraftLiveChat({ supportHours: e.target.value })}
+                  placeholder="প্রতিদিন সকাল ৯:০০ টা - রাত ১১:০০ টা"
+                  className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums"
                 />
               </div>
             </div>
 
-            {/* Direct Agent Avatar File Upload (No URL) */}
+            {/* Direct Support Avatar Upload */}
             <div className="space-y-1.5">
               <label className="block font-semibold text-gray-700 mb-1">
-                এজেন্ট প্রোফাইল ছবি আপলোড (Direct File Upload)
+                সাপোর্ট আইকন/ছবি আপলোড (ঐচ্ছিক)
               </label>
-              {liveChatSettings.agentAvatarUrl ? (
+              {draftLiveChat.agentAvatarUrl ? (
                 <div className="flex items-center space-x-3 p-2 bg-white border border-[#e6e3dd] rounded-xl">
                   <img
-                    src={liveChatSettings.agentAvatarUrl}
-                    alt="Agent Avatar"
+                    src={draftLiveChat.agentAvatarUrl}
+                    alt="Support Avatar"
                     referrerPolicy="no-referrer"
                     className="w-10 h-10 rounded-full object-cover border border-[#e6e3dd]"
                   />
                   <div className="flex-1 min-w-0">
-                    <p className="text-[11px] font-bold text-[#111827] truncate">এজেন্ট ছবি যুক্ত করা হয়েছে</p>
+                    <p className="text-[11px] font-bold text-[#111827] truncate">ছবি যুক্ত করা হয়েছে</p>
                     <button
                       type="button"
                       onClick={() => {
-                        const oldUrl = liveChatSettings.agentAvatarUrl;
-                        updateLiveChatSettings({ agentAvatarUrl: '' });
+                        const oldUrl = draftLiveChat.agentAvatarUrl;
+                        patchDraftLiveChat({ agentAvatarUrl: '' });
+                        void updateLiveChatSettings({ agentAvatarUrl: '' });
                         if (oldUrl) cleanupUnusedR2Asset(oldUrl, []).catch(() => {});
                       }}
                       className="text-[10px] text-[#b91c1c] hover:underline font-bold cursor-pointer"
@@ -2771,23 +2854,23 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                   </div>
                 </div>
               ) : (
-                <label className="border-2 border-dashed border-[#e6e3dd] hover:border-[#881337] bg-white rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors">
+                <label className="border-2 border-dashed border-[#e6e3dd] hover:border-[#15803d] bg-white rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors">
                   <Upload className="w-4 h-4 text-gray-400 mb-1" />
                   <span className="text-xs font-bold text-[#111827] tabular-nums">
                     {avatarUploadProgress !== null
                       ? `ছবি আপলোড হচ্ছে (${avatarUploadProgress}%)...`
-                      : 'ডিভাইস থেকে এজেন্টের ছবি দিন'}
+                      : 'ডিভাইস থেকে ছবি দিন'}
                   </span>
-                  <span className="text-[10px] text-gray-400">PNG, JPG, WEBP (Cloudflare R2 WebP)</span>
+                  <span className="text-[10px] text-gray-400">PNG, JPG, WEBP</span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     className="hidden"
                     disabled={avatarUploadProgress !== null}
                     onChange={async e => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      const prevUrl = liveChatSettings.agentAvatarUrl;
+                      const prevUrl = draftLiveChat.agentAvatarUrl;
                       setAvatarUploadProgress(10);
                       try {
                         const res = await uploadAssetToR2(
@@ -2798,18 +2881,20 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
                           pct => setAvatarUploadProgress(pct),
                           { entityId: 'livechat_agent_avatar' }
                         );
+                        patchDraftLiveChat({ agentAvatarUrl: res.downloadUrl });
                         const saveRes = await updateLiveChatSettings({ agentAvatarUrl: res.downloadUrl });
                         if (!saveRes.success) {
                           cleanupUnusedR2Asset(res.downloadUrl, []).catch(() => {});
-                          showSaveError(saveRes.error || 'এজেন্ট ছবি Firebase-এ সংরক্ষণ ব্যর্থ হয়েছে।');
+                          showSaveError(saveRes.error || 'ছবি সংরক্ষণ ব্যর্থ হয়েছে।');
                           return;
                         }
                         if (prevUrl && prevUrl !== res.downloadUrl) {
                           cleanupUnusedR2Asset(prevUrl, [res.downloadUrl]).catch(() => {});
                         }
+                        setLiveChatDirty(false);
                         showSaveSuccess();
                       } catch (err: any) {
-                        showSaveError(err?.message || 'এজেন্ট ছবি আপলোড ব্যর্থ হয়েছে।');
+                        showSaveError(err?.message || 'ছবি আপলোড ব্যর্থ হয়েছে।');
                       } finally {
                         setAvatarUploadProgress(null);
                       }
@@ -2820,25 +2905,29 @@ export const BusinessSettingsManager: React.FC<{ initialSection?: SettingsSectio
             </div>
 
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">লাইভ চ্যাট প্রথম স্বাগতম বার্তা (Bangla Greeting)</label>
+              <label className="block font-semibold text-gray-700 mb-1">স্বাগতম বার্তা (বাংলা)</label>
               <textarea
                 rows={2}
-                value={liveChatSettings.liveChatGreetingBn || ''}
-                onChange={e => updateLiveChatSettings({ liveChatGreetingBn: e.target.value })}
+                value={draftLiveChat.liveChatGreetingBn || ''}
+                onChange={e => patchDraftLiveChat({ liveChatGreetingBn: e.target.value })}
                 className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs leading-relaxed"
               />
             </div>
 
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">সাপোর্ট সময়সূচি (Support Working Hours)</label>
-              <input
-                type="text"
-                value={liveChatSettings.supportHours || ''}
-                onChange={e => updateLiveChatSettings({ supportHours: e.target.value })}
-                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs tabular-nums"
+              <label className="block font-semibold text-gray-700 mb-1">Welcome Message (English)</label>
+              <textarea
+                rows={2}
+                value={draftLiveChat.liveChatGreetingEn || ''}
+                onChange={e => patchDraftLiveChat({ liveChatGreetingEn: e.target.value })}
+                className="w-full bg-white border border-[#e6e3dd] rounded-xl p-2.5 text-xs leading-relaxed"
               />
             </div>
           </div>
+
+          <p className="text-[11px] text-gray-500">
+            FAQ (সাধারণ প্রশ্নোত্তর) পরিচালনা করতে অ্যাডমিন প্যানেলের Help Center সেকশন এবং সাপোর্ট টিমের ভূমিকা নির্ধারণ করতে Staff & Roles সেকশন ব্যবহার করুন।
+          </p>
         </div>
       )}
 

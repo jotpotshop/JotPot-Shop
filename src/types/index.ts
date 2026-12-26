@@ -552,9 +552,11 @@ export interface LiveChatSettings {
   enableFloatingButton: boolean;
   floatingButtonPosition?: 'bottom-right' | 'bottom-left';
   widgetCalloutTextBn: string;
-  // AI Sales Agent
+  // Automated Support (previously named AI Sales Agent; kept backward-compatible)
   enableAiSalesAgent: boolean;
   aiSalesAgentName: string;
+  // Explicit real-time online/offline availability controlled by Admin
+  supportOnline?: boolean;
   // WhatsApp Channel
   enableDirectWhatsApp: boolean;
   whatsappNumber: string;
@@ -597,12 +599,22 @@ export interface AiProposedBagAction {
   selectedSize?: string;
 }
 
+export type ChatMessageStatus = 'sending' | 'sent' | 'failed';
+
 export interface UnifiedMessage {
   id: string;
+  clientMessageId?: string;
   sender: 'customer' | 'staff' | 'ai';
   senderName: string;
+  senderRole?: string;
+  isAutomated?: boolean;
   text: string;
   timestamp: string;
+  createdAt?: string;
+  status?: ChatMessageStatus;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  attachmentType?: string;
   productId?: string;
   productName?: string;
   productPrice?: number;
@@ -628,6 +640,9 @@ export interface UnifiedConversation {
   unreadCount: number;
   lastMessage: string;
   lastMessageTime: string;
+  updatedAt?: string;
+  closedAt?: string;
+  closedBy?: string;
   messages: UnifiedMessage[];
   status: 'open' | 'resolved' | 'waiting';
 }

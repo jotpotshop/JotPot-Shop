@@ -18,6 +18,8 @@ import {
 import { useShop } from '../context/ShopContext';
 import { HelpCenterFaqCategory } from '../types';
 import { isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
+import { getCustomerLiveChatConversation, isSupportOnline } from '../utils/liveChat';
+import { PrivateSupportImage } from './PrivateSupportImage';
 
 export const CustomerSupportModal: React.FC = () => {
   const {
@@ -25,6 +27,7 @@ export const CustomerSupportModal: React.FC = () => {
     setActiveModal,
     helpCenterSettings,
     websiteSettings,
+    liveChatSettings,
     conversations,
     sendCustomerChatMessage,
     requestHumanHandover,
@@ -37,17 +40,11 @@ export const CustomerSupportModal: React.FC = () => {
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const activeConversation = user.isLoggedIn
-    ? conversations.find(
-        c =>
-          c.channel === 'livechat' &&
-          ((user.uid && c.customerUid === user.uid) ||
-            (user.phone && c.customerPhone === user.phone) ||
-            (user.email && c.customerEmail && c.customerEmail.toLowerCase() === user.email.toLowerCase()))
-      )
-    : undefined;
+  const activeConversation = getCustomerLiveChatConversation(conversations, user);
+  const supportOnline = isSupportOnline(liveChatSettings);
 
   const publishedFaqs = (helpCenterSettings.faqs || [])
     .filter(f => f.category === activeFaqCategory && f.isPublished)
@@ -99,23 +96,30 @@ export const CustomerSupportModal: React.FC = () => {
   const hasValidPhone = phoneCallNumber.length > 0 && isValidCustomerPhone(phoneCallNumber);
   const cleanPhone = sanitizePhoneForDialer(phoneCallNumber);
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim() || isSending) return;
 
     const text = chatInput.trim();
     setIsSending(true);
+    setChatError(null);
 
-    sendCustomerChatMessage(text, 'livechat', {
-      name: user.name || 'ওয়েব গ্রাহক',
-      phone: user.phone || '',
-      email: user.email || '',
-    });
-
-    setChatInput('');
-    setTimeout(() => {
+    try {
+      const res = await sendCustomerChatMessage(text, 'livechat', {
+        name: user.name || 'গ্রাহক',
+        phone: user.phone || '',
+        email: user.email || '',
+      });
+      if (!res.success) {
+        setChatError(res.error || 'মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।');
+      } else {
+        setChatInput('');
+      }
+    } catch {
+      setChatError('মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।');
+    } finally {
       setIsSending(false);
-    }, 600);
+    }
   };
 
   const isBn = language === 'bn';
@@ -292,12 +296,24 @@ export const CustomerSupportModal: React.FC = () => {
 
           {/* Right: Live Chat Desk */}
           <div className="md:col-span-5 flex flex-col min-h-[320px] max-h-[60dvh] md:h-[360px] bg-[#faf9f7] rounded-xl border border-[#e6e3dd] overflow-hidden">
-            <div className="bg-[#111827] text-white px-4 py-3 flex items-center justify-between text-xs shrink-0 gap-2">
+            <div className="bg-white text-[#111827] border-b border-gray-200 px-4 py-3 flex items-center justify-between text-xs shrink-0 gap-2">
               <span className="font-semibold truncate">
-                {t('লাইভ চ্যাট সাপোর্ট', 'Live Customer Support')}
+                {t('JotPotShop Customer Support', 'JotPotShop Customer Support')}
               </span>
-              <span className={`text-[10px] font-medium shrink-0 ${activeConversation?.status === 'waiting' ? 'text-amber-300' : 'text-gray-300'}`}>
-                {activeConversation?.status === 'waiting' ? 'মানব সাপোর্ট অপেক্ষায়' : 'এআই ও সাপোর্ট'}
+              <span
+                className={`text-[10px] font-medium shrink-0 ${
+                  activeConversation?.status === 'waiting'
+                    ? 'text-amber-700'
+                    : supportOnline
+                    ? 'text-[#15803d]'
+                    : 'text-gray-500'
+                }`}
+              >
+                {activeConversation?.status === 'waiting'
+                  ? t('সাপোর্ট টিমের অপেক্ষায়', 'Waiting for support')
+                  : supportOnline
+                  ? t('অনলাইনে আছি', 'Online')
+                  : t('অফলাইন', 'Offline')}
               </span>
             </div>
 
@@ -365,9 +381,17 @@ export const CustomerSupportModal: React.FC = () => {
                             {m.isError && <AlertCircle className="w-3 h-3 inline mr-1 text-rose-600" />}
                             {m.isHandoverNotice && <ClockIcon className="w-3 h-3 inline mr-1 text-amber-700" />}
                             {m.text}
+                            {m.attachmentUrl && (
+                              <div className="mt-1.5">
+                                <PrivateSupportImage url={m.attachmentUrl} alt={m.attachmentName || 'সংযুক্ত ছবি'} />
+                              </div>
+                            )}
                           </div>
                           <span className="text-[10px] text-gray-400 px-1 mt-0.5 tabular-nums">
-                            {m.timestamp} {isUser && '· পাঠানো হয়েছে'}
+                            {m.timestamp}
+                            {isUser && m.status === 'sending' && ' · পাঠানো হচ্ছে...'}
+                            {isUser && m.status === 'failed' && ' · ব্যর্থ হয়েছে'}
+                            {isUser && m.status !== 'sending' && m.status !== 'failed' && ' · পাঠানো হয়েছে'}
                           </span>
                         </div>
                       );
@@ -375,15 +399,21 @@ export const CustomerSupportModal: React.FC = () => {
                   <div ref={messagesEndRef} />
                 </div>
 
+                {chatError && (
+                  <div className="px-2.5 py-1.5 bg-rose-50 border-t border-rose-200 text-rose-800 text-[11px] shrink-0">
+                    {chatError}
+                  </div>
+                )}
+
                 {activeConversation?.status !== 'waiting' && (
                   <div className="px-2.5 py-1.5 bg-white border-t border-[#e6e3dd] flex justify-end shrink-0">
                     <button
                       type="button"
-                      onClick={() => requestHumanHandover('livechat')}
+                      onClick={() => void requestHumanHandover('livechat')}
                       className="text-[10px] font-semibold text-[#15803d] hover:underline flex items-center gap-1 cursor-pointer"
                     >
                       <Headphones className="w-3 h-3" />
-                      <span>মানুষের সাথে কথা বলুন</span>
+                      <span>সরাসরি কাস্টমার সাপোর্ট</span>
                     </button>
                   </div>
                 )}

@@ -2,6 +2,7 @@ import React from 'react';
 import { X, Trash2, ShoppingBag, Star, Check, Truck, ShieldCheck, Scale, Package } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { getAvailableStock, getStockStatusInfo } from '../utils/inventory';
+import { normalizeProductDeliveryText } from '../utils/deliveryTime';
 
 export const ProductComparisonModal: React.FC = () => {
   const {
@@ -15,6 +16,7 @@ export const ProductComparisonModal: React.FC = () => {
     formatPrice,
     addToCart,
     language,
+    deliverySettings,
   } = useShop();
 
   if (activeModal !== 'compare') return null;
@@ -165,7 +167,13 @@ export const ProductComparisonModal: React.FC = () => {
                       <td key={prod.id} className="py-3.5 px-4 text-xs text-gray-700">
                         <div className="flex items-center gap-1.5">
                           <Truck className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                          <span>{language === 'bn' ? prod.deliveryDaysBn : prod.deliveryDays}</span>
+                          <span>
+                            {normalizeProductDeliveryText(
+                              language === 'bn' ? prod.deliveryDaysBn || prod.deliveryDays : prod.deliveryDays || prod.deliveryDaysBn,
+                              deliverySettings,
+                              language
+                            )}
+                          </span>
                         </div>
                       </td>
                     ))}

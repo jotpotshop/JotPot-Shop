@@ -215,10 +215,11 @@ export const DEFAULT_SEO_SETTINGS: SeoSettings = {
 export const DEFAULT_LIVE_CHAT_SETTINGS: LiveChatSettings = {
   enableFloatingButton: true,
   floatingButtonPosition: 'bottom-right',
-  widgetCalloutTextBn: 'সাহায্য প্রয়োজন? চ্যাট করুন',
-  // AI Sales Assistant
+  widgetCalloutTextBn: 'সাহায্য প্রয়োজন? চ্যাট করুন',
+  // Automated Support (plain, honest automated first response — never pretends to be human)
   enableAiSalesAgent: true,
-  aiSalesAgentName: 'ঝটপট এআই সহকারী',
+  aiSalesAgentName: 'স্বয়ংক্রিয় সহায়তা',
+  supportOnline: true,
   // WhatsApp Channel
   enableDirectWhatsApp: true,
   whatsappNumber: '',
@@ -231,11 +232,11 @@ export const DEFAULT_LIVE_CHAT_SETTINGS: LiveChatSettings = {
   callHotlineNumber: '',
   // Live Chat Drawer Channel
   enableLiveChat: true,
-  agentName: 'JotPotShop সাপোর্ট',
-  agentStatusText: 'এআই সহকারী ও সাপোর্ট টিম',
+  agentName: 'JotPotShop Customer Support',
+  agentStatusText: 'অনলাইনে আছি',
   agentAvatarUrl: '',
-  liveChatGreetingBn: 'আসসালামু আলাইকুম! আমি JotPotShop-এর এআই সহকারী। পণ্য খোঁজা, দাম-স্টক-সাইজ জানা বা আপনার নিজস্ব অর্ডার ট্র্যাক করতে আমাকে লিখুন।',
-  liveChatGreetingEn: 'Welcome to JotPotShop! I am the AI assistant. Ask about products, sizes, stock, or your orders.',
+  liveChatGreetingBn: 'আসসালামু আলাইকুম! JotPotShop Customer Support-এ আপনাকে স্বাগতম। পণ্য, ডেলিভারি, পেমেন্ট, রিটার্ন বা আপনার অর্ডার সম্পর্কে যেকোনো প্রশ্ন লিখুন।',
+  liveChatGreetingEn: 'Welcome to JotPotShop Customer Support. Ask us about products, delivery, payments, returns, or your order.',
   supportHours: 'প্রতিদিন সকাল ৯:০০ টা - রাত ১১:০০ টা (সাপ্তাহিক ৭ দিন)',
 };
 

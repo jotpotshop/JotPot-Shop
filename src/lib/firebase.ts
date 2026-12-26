@@ -22,6 +22,7 @@ import {
   getDocs,
   query,
   where,
+  limit,
   getDocFromServer,
   onSnapshot,
   runTransaction,
@@ -2492,6 +2493,23 @@ export async function fetchLiveChatSettingsFromFirestore(): Promise<LiveChatSett
   return res.exists ? res.data : null;
 }
 
+export function subscribeToLiveChatSettings(
+  onUpdate: (settings: LiveChatSettings) => void
+): Unsubscribe {
+  const docRef = doc(db, 'settings', 'livechat');
+  return onSnapshot(
+    docRef,
+    snapshot => {
+      if (snapshot.exists()) {
+        onUpdate(snapshot.data() as LiveChatSettings);
+      }
+    },
+    error => {
+      console.warn('Live Chat settings live subscription error:', error);
+    }
+  );
+}
+
 /**
  * Homepage Section Config persistence
  */
@@ -3020,7 +3038,7 @@ export async function fetchCustomerConversationsFromFirestore(
 ): Promise<UnifiedConversation[]> {
   if (!uid) return [];
   try {
-    const q = query(collection(db, 'conversations'), where('customerUid', '==', uid));
+    const q = query(collection(db, 'conversations'), where('customerUid', '==', uid), limit(10));
     const snap = await getDocs(q);
     recordDatabaseRead();
     return snap.docs.map(d => d.data() as UnifiedConversation);
@@ -3034,7 +3052,7 @@ export function subscribeToCustomerConversations(
   uid: string,
   onUpdate: (conversations: UnifiedConversation[]) => void
 ): Unsubscribe {
-  const q = query(collection(db, 'conversations'), where('customerUid', '==', uid));
+  const q = query(collection(db, 'conversations'), where('customerUid', '==', uid), limit(10));
   return onSnapshot(
     q,
     snapshot => {
@@ -3048,7 +3066,8 @@ export function subscribeToCustomerConversations(
 
 export async function fetchConversationsCollectionFromFirestore(): Promise<UnifiedConversation[]> {
   try {
-    const snap = await getDocs(collection(db, 'conversations'));
+    const q = query(collection(db, 'conversations'), limit(100));
+    const snap = await getDocs(q);
     recordDatabaseRead();
     return snap.docs.map(d => d.data() as UnifiedConversation);
   } catch (err) {
@@ -3060,8 +3079,9 @@ export async function fetchConversationsCollectionFromFirestore(): Promise<Unifi
 export function subscribeToConversationsCollection(
   onUpdate: (conversations: UnifiedConversation[]) => void
 ): Unsubscribe {
+  const q = query(collection(db, 'conversations'), limit(100));
   return onSnapshot(
-    collection(db, 'conversations'),
+    q,
     snapshot => {
       onUpdate(snapshot.docs.map(d => d.data() as UnifiedConversation));
     },

@@ -127,7 +127,7 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [variantStocks, setVariantStocks] = useState<Record<string, number>>({});
   const [specRows, setSpecRows] = useState<{ key: string; value: string }[]>([]);
-  const [deliveryDaysBn, setDeliveryDaysBn] = useState('চট্টগ্রাম শহরের ভিতরে: ২৪–৪৮ ঘণ্টা, চট্টগ্রামের বাইরে: ৩–৫ দিন');
+  const [deliveryDaysBn, setDeliveryDaysBn] = useState('চট্টগ্রাম শহরের ভিতরে: ২৪–৪৮ ঘণ্টা · চট্টগ্রামের বাইরে: ৩–৫ দিন');
   const [returnPolicyBn, setReturnPolicyBn] = useState('৭ দিনের সহজ রিটার্ন পলিসি');
   const [warrantyBn, setWarrantyBn] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -243,8 +243,8 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
       warrantyBn: warrantyBn.trim(),
       returnPolicy: returnPolicyBn.trim(),
       returnPolicyBn: returnPolicyBn.trim(),
-      deliveryDays: deliveryDaysBn.trim(),
-      deliveryDaysBn: deliveryDaysBn.trim(),
+      deliveryDays: 'Inside Chattogram: 24–48 Hours · Outside Chattogram: 3–5 Days',
+      deliveryDaysBn: deliveryDaysBn.trim() || 'চট্টগ্রাম শহরের ভিতরে: ২৪–৪৮ ঘণ্টা · চট্টগ্রামের বাইরে: ৩–৫ দিন',
       tags: [category, subcategory.toLowerCase(), brand.toLowerCase()].filter(Boolean),
       rating: 0,
       reviewsCount: 0,
@@ -523,7 +523,7 @@ export const ProductAddModal: React.FC<ProductAddModalProps> = ({
                   value={deliveryDaysBn}
                   onChange={e => setDeliveryDaysBn(e.target.value)}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
-                  placeholder="যেমন: ২৪-৪৮ ঘণ্টা"
+                  placeholder="চট্টগ্রাম শহরের ভিতরে: ২৪–৪৮ ঘণ্টা · চট্টগ্রামের বাইরে: ৩–৫ দিন"
                 />
               </div>
               <div>
@@ -1017,8 +1017,11 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
       images: syncedGallery.images,
       productImages: syncedGallery.productImages,
       specifications,
-      deliveryDaysBn: deliveryDaysBn.trim(),
-      deliveryDays: product.deliveryDays || deliveryDaysBn.trim(),
+      deliveryDaysBn: deliveryDaysBn.trim() || 'চট্টগ্রাম শহরের ভিতরে: ২৪–৪৮ ঘণ্টা · চট্টগ্রামের বাইরে: ৩–৫ দিন',
+      deliveryDays:
+        product.deliveryDays && !/dhaka|ঢাকা|[\u0980-\u09FF]/i.test(product.deliveryDays)
+          ? product.deliveryDays
+          : 'Inside Chattogram: 24–48 Hours · Outside Chattogram: 3–5 Days',
       returnPolicyBn: returnPolicyBn.trim(),
       returnPolicy: product.returnPolicy || returnPolicyBn.trim(),
       warrantyBn: warrantyBn.trim(),
@@ -1246,7 +1249,7 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
                   value={deliveryDaysBn}
                   onChange={e => setDeliveryDaysBn(e.target.value)}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2 text-xs"
-                  placeholder="যেমন: ২৪-৪৮ ঘণ্টা"
+                  placeholder="চট্টগ্রাম শহরের ভিতরে: ২৪–৪৮ ঘণ্টা · চট্টগ্রামের বাইরে: ৩–৫ দিন"
                 />
               </div>
               <div>

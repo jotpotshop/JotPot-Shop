@@ -33,6 +33,7 @@ import {
 } from '../utils/cart';
 import { BD_DISTRICTS } from '../data/mockData';
 import { toLocalizedDigits } from '../utils/localize';
+import { formatDeliveryEtaForZone } from '../utils/deliveryTime';
 
 type FieldErrors = Partial<Record<'name' | 'phone' | 'district' | 'area' | 'fullAddress', string>>;
 
@@ -261,14 +262,7 @@ export const CheckoutModal: React.FC = () => {
     checkoutItems.length
   );
 
-  const deliveryEta =
-    deliveryZone === 'chattogram'
-      ? language === 'bn'
-        ? deliverySettings?.chattogramDays || '২৪–৪৮ ঘণ্টা'
-        : '24–48 Hours'
-      : language === 'bn'
-        ? deliverySettings?.outsideChattogramDays || deliverySettings?.outsideDhakaDays || '৩–৫ দিন'
-        : '3–5 Days';
+  const deliveryEta = formatDeliveryEtaForZone(deliveryZone, deliverySettings, language);
 
   const totalAmount = Math.max(0, checkoutSubtotal - effectiveDiscount + deliveryCharge);
   const totalQty = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -711,8 +705,8 @@ export const CheckoutModal: React.FC = () => {
                     <Truck className="w-5 h-5 text-[#15803d] shrink-0" />
                     <span className="font-semibold leading-snug">
                       {deliveryZone === 'chattogram'
-                        ? t('চট্টগ্রামের ভিতরে ডেলিভারি', 'Inside Chattogram Delivery')
-                        : t('চট্টগ্রামের বাইরে ডেলিভারি', 'Outside Chattogram Delivery')}
+                        ? t('চট্টগ্রাম শহরের ভিতরে', 'Inside Chattogram')
+                        : t('চট্টগ্রামের বাইরে', 'Outside Chattogram')}
                       {deliveryEta && (
                         <span className="text-[#4b5563] font-medium"> · {deliveryEta}</span>
                       )}

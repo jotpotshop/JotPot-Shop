@@ -133,11 +133,11 @@ const RESPONSE_SCHEMA = {
   properties: {
     reply: {
       type: 'string',
-      description: 'Natural, concise, helpful Bangla/English/Banglish reply identifying clearly as AI when relevant.',
+      description: 'Plain, concise, helpful Bangla/English/Banglish customer support reply. Never pretend to be a human staff member; never use AI hype or robotic buzzwords.',
     },
     transferToHuman: {
       type: 'boolean',
-      description: 'True only when customer wants a human staff member or issue requires manual support.',
+      description: 'True when customer requests a human support agent, reports a complaint/return/damaged item, or the answer is uncertain.',
     },
     suggestedProductIds: {
       type: 'array',
@@ -187,6 +187,13 @@ function detectHumanRequest(lowerMsg: string): boolean {
     'অফিসার',
     'কল দিন',
     'সরাসরি কথা',
+    'সরাসরি কাস্টমার সাপোর্ট',
+    'অভিযোগ',
+    'রিটার্ন',
+    'রিফান্ড',
+    'ভাঙা',
+    'নষ্ট',
+    'ভুল পণ্য',
     'human',
     'agent',
     'representative',
@@ -195,6 +202,10 @@ function detectHumanRequest(lowerMsg: string): boolean {
     'real person',
     'call me',
     'support team',
+    'complaint',
+    'refund',
+    'damaged',
+    'wrong item',
   ];
   return phrases.some(p => lowerMsg.includes(p));
 }
@@ -314,31 +325,18 @@ export async function handleAiChatRequest(
   const asksForHuman = detectHumanRequest(lowerMsg);
   const storeHotline = body.storeSettings?.hotline || '01800-568768';
 
-  // Honest response if GEMINI_API_KEY is not configured on the server
+  // Honest response if GEMINI_API_KEY is not configured on the server (NO fake/demo answers!)
   if (!apiKey) {
-    if (asksForHuman) {
-      return new Response(
-        JSON.stringify({
-          reply:
-            'আপনাকে আমাদের সাপোর্ট টিমের অপেক্ষমাণ তালিকায় যুক্ত করা হয়েছে। একজন প্রতিনিধি অনলাইনে এলে এই চ্যাটেই উত্তর দেবেন। জরুরি প্রয়োজনে হটলাইনে কল করুন: ' +
-            storeHotline,
-          transferToHuman: true,
-          aiUnavailable: true,
-        } satisfies AiChatResponsePayload),
-        { status: 200, headers: corsHeaders }
-      );
-    }
-
     return new Response(
       JSON.stringify({
-        reply:
-          'এআই সহকারী সেবাটি বর্তমানে সার্ভারে কনফিগার করা নেই। সরাসরি আমাদের প্রতিনিধির সহায়তার জন্য "মানুষের সাথে কথা বলুন" বাটনে ক্লিক করুন অথবা কল করুন: ' +
-          storeHotline,
-        transferToHuman: false,
+        reply: asksForHuman
+          ? `আপনার অনুরোধটি আমাদের কাস্টমার সাপোর্ট টিমের অপেক্ষমাণ তালিকায় যুক্ত করা হয়েছে। একজন প্রতিনিধি যুক্ত হলে এই চ্যাটেই উত্তর দেবেন। জরুরি প্রয়োজনে কল করুন: ${storeHotline}।`
+          : `স্বয়ংক্রিয় সহায়তা সেবাটি বর্তমানে চালু নেই। সরাসরি সহায়তার জন্য "সরাসরি কাস্টমার সাপোর্ট" নির্বাচন করুন অথবা কল করুন: ${storeHotline}।`,
+        transferToHuman: true,
         aiUnavailable: true,
-        error: 'GEMINI_API_KEY is not configured on the server',
+        error: asksForHuman ? undefined : 'Automated support service is not configured on the server',
       } satisfies AiChatResponsePayload),
-      { status: 503, headers: corsHeaders }
+      { status: asksForHuman ? 200 : 503, headers: corsHeaders }
     );
   }
 
@@ -390,10 +388,10 @@ export async function handleAiChatRequest(
   const storeInfo = body.storeSettings || {};
   const deliveryPolicy = `
 - প্রধান ডেলিভারি লোকেশন: চট্টগ্রাম, বাংলাদেশ।
-- ডেলিভারি সময়: চট্টগ্রাম শহরের ভিতরে ${storeInfo.deliveryChattogramDays || '২৪–৪৮ ঘণ্টা'}, চট্টগ্রামের বাইরে ${storeInfo.deliveryOutsideChattogramDays || '৩–৫ দিন'}।
+- ডেলিভারি সময়: চট্টগ্রাম শহরের ভিতরে: ${storeInfo.deliveryChattogramDays || '২৪–৪৮ ঘণ্টা'}, চট্টগ্রামের বাইরে: ${storeInfo.deliveryOutsideChattogramDays || '৩–৫ দিন'}।
 - ডেলিভারি চার্জ: চট্টগ্রাম শহরের ভিতরে ৳${
     storeInfo.chattogramFreeDeliveryOffer ? 0 : storeInfo.deliveryChattogramFee ?? 80
-  }, চট্টগ্রামের বাইরে (ঢাকাসহ অন্যান্য জেলা) ৳${
+  }, চট্টগ্রামের বাইরে ৳${
     storeInfo.deliveryOutsideChattogramFee ?? storeInfo.deliveryOutsideDhakaFee ?? 120
   }।
 ${
@@ -448,25 +446,25 @@ ${
     : 'বর্তমান শপিং ব্যাগ খালি।';
 
   const systemInstruction = `
-আপনি হলেন "JotPotShop" (ঝটপট শপ)-এর এআই শপিং সহকারী (AI Shopping Assistant)।
-পরিচয়: আপনি স্পষ্টভাবে একটি এআই সহকারী — কখনোই নিজেকে মানুষ বা মানব কর্মী হিসেবে পরিচয় দেবেন না।
+আপনি "JotPotShop Customer Support"-এর স্বয়ংক্রিয় সহায়তা (Automated Support) ব্যবস্থা।
+পরিচয় নিয়ম: কখনোই নিজেকে মানুষ বা মানব কর্মী হিসেবে পরিচয় দেবেন না। "AI", "Smart AI", "এআই", "বট" বা রোবট জাতীয় শব্দ ব্যবহার করবেন না — প্রয়োজন হলে নিজেকে "স্বয়ংক্রিয় সহায়তা" বলুন।
 
 ভাষা ও আচরণ:
-1. গ্রাহক বাংলা, ইংরেজি বা বাংলিশ যেভাবে লিখবেন, সেই ভাষাতেই স্বাভাবিক, আন্তরিক ও সংক্ষিপ্ত উত্তর দিন।
-2. প্রতি উত্তরে অযথা লম্বা সালাম পুনরাবৃত্তি করবেন না। একসাথে অনেক প্রশ্ন না করে প্রয়োজনে ১টি পরিষ্কার প্রশ্ন করুন।
-3. উত্তর পরিষ্কার ও কাজের রাখুন।
+1. গ্রাহক বাংলা, ইংরেজি বা বাংলিশ যেভাবে লিখবেন, সেই ভাষাতেই সংক্ষিপ্ত, সহজ, ভদ্র ও পরিষ্কার উত্তর দিন।
+2. অযথা লম্বা সালাম বা অতিরিক্ত কথা লিখবেন না।
+3. কোনো তথ্য নিশ্চিত না হলে অনুমান করে উত্তর দেবেন না — "transferToHuman": true দিয়ে সরাসরি কাস্টমার সাপোর্ট টিমে পাঠান।
 
 পণ্য ও শপিং ব্যাগ নিয়ম:
-1. শুধু নিচে দেওয়া রিয়েল ক্যাটালগ থেকে পণ্যের নাম, দাম, ছাড়, সাইজ, রঙ ও স্টক বলুন। কখনোই কাল্পনিক পণ্য, মিথ্যা দাম বা ভুয়া স্টক বলবেন না।
+1. শুধুমাত্র নিচে দেওয়া রিয়েল ক্যাটালগ থেকে পণ্যের নাম, দাম, ছাড়, সাইজ, রঙ ও স্টক বলুন। কখনোই কাল্পনিক পণ্য, মিথ্যা দাম বা ভুয়া স্টক বলবেন না।
 2. কোনো পণ্য রেফার করলে JSON-এর "suggestedProductIds"-এ সঠিক ID দিন (সর্বোচ্চ ৩টি)।
-3. গ্রাহক যদি নির্দিষ্ট কোনো পণ্য "ব্যাগে যোগ করো" / "add to bag" / "নিতে চাই" বলেন এবং পণ্যটি স্টকে থাকে, তবে "proposedBagAction" পূরণ করুন (এটি সরাসরি ব্যাগে যোগ করবে না, গ্রাহকের কনফার্মেশন বাটন দেখাবে)।
-4. কখনোই গ্রাহকের অনুমতি ছাড়া অর্ডার প্লেস বা নিশ্চিত করবেন না। গ্রাহক অর্ডার সম্পন্ন করতে চাইলে "openCheckout": true অথবা ব্যাগ দেখতে চাইলে "openBag": true দিন।
+3. গ্রাহক যদি নির্দিষ্ট কোনো পণ্য ব্যাগে যোগ করতে চান এবং পণ্যটি স্টকে থাকে, তবে শুধু "proposedBagAction" পূরণ করুন — এটি স্বয়ংক্রিয়ভাবে ব্যাগে যোগ করবে না, গ্রাহকের অনুমতির বাটন দেখাবে।
+4. কখনোই গ্রাহকের অনুমতি ছাড়া অর্ডার নিশ্চিত করবেন না। গ্রাহক অর্ডার সম্পন্ন করতে চাইলে "openCheckout": true অথবা ব্যাগ দেখতে চাইলে "openBag": true দিন।
 
-কুপন গোপনীয়তা (অত্যন্ত জরুরি):
+কুপন গোপনীয়তা:
 ${couponCheckNote}
 
-মানব সাপোর্ট হ্যান্ডওভার:
-গ্রাহক সরাসরি মানুষ/এজেন্ট/স্টাফের সাথে কথা বলতে চাইলে "transferToHuman": true দিন এবং বিনীতভাবে জানান যে তাকে অপেক্ষমাণ সাপোর্ট তালিকায় যুক্ত করা হচ্ছে।
+মানব সাপোর্ট হ্যান্ডওভার (অত্যন্ত জরুরি):
+গ্রাহক সরাসরি কাস্টমার সাপোর্ট/প্রতিনিধির সাথে কথা বলতে চাইলে, অভিযোগ/রিটার্ন/রিফান্ড/ভাঙা বা ভুল পণ্যের কথা বললে, অথবা উত্তর নিশ্চিত না হলে "transferToHuman": true দিন এবং স্পষ্টভাবে জানান যে তার বার্তাটি সাপোর্ট টিমের অপেক্ষমাণ তালিকায় পাঠানো হচ্ছে।
 
 স্টোর ও ডেলিভারি তথ্য:
 ${deliveryPolicy}
@@ -484,7 +482,7 @@ ${catalogSnippet || 'বর্তমানে ক্যাটালগে পণ
   const historyLines = (body.conversationHistory || [])
     .slice(-8)
     .map(h => {
-      const label = h.sender === 'customer' ? 'Customer' : h.sender === 'staff' ? 'Human Staff' : 'AI Assistant';
+      const label = h.sender === 'customer' ? 'Customer' : h.sender === 'staff' ? 'Support Staff' : 'Automated Support';
       return `${label}: ${String(h.text || '').slice(0, 400)}`;
     })
     .join('\n');
@@ -630,17 +628,16 @@ ${catalogSnippet || 'বর্তমানে ক্যাটালগে পণ
       { status: 200, headers: corsHeaders }
     );
   } catch (error: any) {
-    console.error('Gemini AI Chat Error:', error);
+    console.error('Automated Support Handler Error:', error);
     const isQuota = error?.message?.includes('429') || error?.status === 429;
     return new Response(
       JSON.stringify({
         reply: isQuota
-          ? 'এআই সহকারী বর্তমানে ব্যস্ত আছে। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন অথবা "মানুষের সাথে কথা বলুন" বাটনে ক্লিক করুন।'
-          : 'দুঃখিত, এই মুহূর্তে এআই সহকারী থেকে উত্তর পাওয়া যায়নি। আপনি পুনরায় চেষ্টা করতে পারেন, সরাসরি মানব সাপোর্টে অনুরোধ পাঠাতে পারেন, অথবা হটলাইনে কল করুন: ' +
-            storeHotline,
+          ? 'এই মুহূর্তে স্বয়ংক্রিয় সহায়তায় বেশি অনুরোধ আসছে। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন অথবা "সরাসরি কাস্টমার সাপোর্ট" নির্বাচন করুন।'
+          : `দুঃখিত, এই মুহূর্তে স্বয়ংক্রিয় উত্তর দেওয়া যাচ্ছে না। আপনি পুনরায় চেষ্টা করতে পারেন, "সরাসরি কাস্টমার সাপোর্ট"-এ বার্তা পাঠাতে পারেন, অথবা হটলাইনে কল করুন: ${storeHotline}।`,
         transferToHuman: asksForHuman,
         aiUnavailable: true,
-        error: isQuota ? 'AI rate limit reached (429)' : 'AI service temporarily unavailable',
+        error: isQuota ? 'Support rate limit reached (429)' : 'Automated support temporarily unavailable',
       } satisfies AiChatResponsePayload),
       { status: isQuota ? 429 : 502, headers: corsHeaders }
     );

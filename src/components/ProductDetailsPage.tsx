@@ -28,6 +28,7 @@ import {
   getLocalizedProductName,
   toLocalizedDigits,
 } from '../utils/localize';
+import { normalizeProductDeliveryText } from '../utils/deliveryTime';
 import { renderFormattedDescription } from '../utils/sanitizeHtml';
 import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 import { ProductCard } from './ProductCard';
@@ -99,6 +100,7 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
     setActiveModal,
     addToRecentlyViewed,
     websiteSettings,
+    deliverySettings,
   } = useShop();
 
   const localProduct = useMemo(
@@ -370,7 +372,11 @@ export const ProductDetailsPage: React.FC<ProductDetailsPageProps> = ({ productI
     ? (realReviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / realReviews.length).toFixed(1)
     : null;
 
-  const deliveryText = (language === 'bn' ? product.deliveryDaysBn : product.deliveryDays) || product.deliveryDaysBn || product.deliveryDays || '';
+  const deliveryText = normalizeProductDeliveryText(
+    language === 'bn' ? product.deliveryDaysBn || product.deliveryDays : product.deliveryDays || product.deliveryDaysBn,
+    deliverySettings,
+    language
+  );
   const returnText = (language === 'bn' ? product.returnPolicyBn : product.returnPolicy) || product.returnPolicyBn || product.returnPolicy || '';
   const warrantyText = (language === 'bn' ? product.warrantyBn : product.warranty) || product.warrantyBn || product.warranty || '';
   const hasFulfillmentInfo = Boolean(deliveryText.trim() || returnText.trim() || warrantyText.trim());

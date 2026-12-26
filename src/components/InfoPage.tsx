@@ -19,6 +19,7 @@ import { useShop } from '../context/ShopContext';
 import { HelpCenterFaqCategory } from '../types';
 import { navigateTo } from '../utils/navigation';
 import { isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
+import { getDeliveryTimeValues, replaceLegacyDhakaDeliveryText } from '../utils/deliveryTime';
 
 export type InfoPageMode = 'contact' | 'help' | 'faq' | 'privacy' | 'terms';
 
@@ -293,24 +294,21 @@ export const InfoPage: React.FC<InfoPageProps> = ({ mode }) => {
                 <p className="font-semibold text-[#111827]">
                   {t('ডেলিভারি সময়', 'Delivery Time')}
                 </p>
-                <p>
-                  {t('চট্টগ্রাম শহরের ভিতরে:', 'Inside Chattogram:')}{' '}
-                  <strong>
-                    {isBn
-                      ? deliverySettings.chattogramDays || '২৪–৪৮ ঘণ্টা'
-                      : '24–48 Hours'}
-                  </strong>
-                </p>
-                <p>
-                  {t('চট্টগ্রামের বাইরে:', 'Outside Chattogram:')}{' '}
-                  <strong>
-                    {isBn
-                      ? deliverySettings.outsideChattogramDays ||
-                        deliverySettings.outsideDhakaDays ||
-                        '৩–৫ দিন'
-                      : '3–5 Days'}
-                  </strong>
-                </p>
+                {(() => {
+                  const times = getDeliveryTimeValues(deliverySettings, language);
+                  return (
+                    <>
+                      <p>
+                        {t('চট্টগ্রাম শহরের ভিতরে:', 'Inside Chattogram:')}{' '}
+                        <strong>{times.inside}</strong>
+                      </p>
+                      <p>
+                        {t('চট্টগ্রামের বাইরে:', 'Outside Chattogram:')}{' '}
+                        <strong>{times.outside}</strong>
+                      </p>
+                    </>
+                  );
+                })()}
               </div>
               <div className="space-y-1 pt-2 border-t border-[#e6e3dd]">
                 <p className="font-semibold text-[#111827]">
@@ -417,8 +415,14 @@ export const InfoPage: React.FC<InfoPageProps> = ({ mode }) => {
             <div className="space-y-2">
               {publishedFaqs.map(faq => {
                 const isOpen = openFaqId === faq.id;
-                const qText = isBn ? faq.questionBn : faq.question || faq.questionBn;
-                const aText = isBn ? faq.answerBn : faq.answer || faq.answerBn;
+                const qText = replaceLegacyDhakaDeliveryText(
+                  isBn ? faq.questionBn : faq.question || faq.questionBn,
+                  language
+                );
+                const aText = replaceLegacyDhakaDeliveryText(
+                  isBn ? faq.answerBn : faq.answer || faq.answerBn,
+                  language
+                );
                 return (
                   <div
                     key={faq.id}

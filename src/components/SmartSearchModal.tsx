@@ -19,6 +19,7 @@ import { getAvailableStock } from '../utils/inventory';
 import { getLocalizedProductName } from '../utils/localize';
 import { buildCategoryUrl, buildProductUrl, navigateTo } from '../utils/navigation';
 import { PriceDisplay } from './PriceDisplay';
+import { normalizeProductDeliveryText } from '../utils/deliveryTime';
 
 export const SmartSearchModal: React.FC = () => {
   const {
@@ -32,6 +33,7 @@ export const SmartSearchModal: React.FC = () => {
     formatPrice,
     addToCart,
     language,
+    deliverySettings,
   } = useShop();
 
   const [inputVal, setInputVal] = useState(searchQuery);
@@ -357,9 +359,13 @@ export const SmartSearchModal: React.FC = () => {
                               <Check className="w-3 h-3 mr-0.5" />
                               {isOut ? t('স্টক শেষ', 'Out of Stock') : t('স্টকে আছে', 'In Stock')}
                             </span>
-                            <span className="hidden sm:flex items-center text-gray-400">
-                              <Truck className="w-3 h-3 mr-1" />
-                              {language === 'bn' ? prod.deliveryDaysBn || '২৪-৪৮ ঘণ্টা' : prod.deliveryDays || '24-48h'}
+                            <span className="hidden sm:flex items-center text-gray-500">
+                              <Truck className="w-3 h-3 mr-1 shrink-0" />
+                              {normalizeProductDeliveryText(
+                                language === 'bn' ? prod.deliveryDaysBn || prod.deliveryDays : prod.deliveryDays || prod.deliveryDaysBn,
+                                deliverySettings,
+                                language
+                              )}
                             </span>
                           </div>
                         </div>

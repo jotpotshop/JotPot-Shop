@@ -1,15 +1,18 @@
 import React from 'react';
+import { Truck } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { getTrustIconComponent } from '../utils/trustIcons';
+import { getDeliveryTimeValues } from '../utils/deliveryTime';
 
 interface TrustSectionProps {
   previewSettings?: import('../types').TrustSectionSettings;
 }
 
 export const TrustSection: React.FC<TrustSectionProps> = ({ previewSettings }) => {
-  const { t, trustSectionSettings: contextSettings, homepageSections } = useShop();
+  const { t, language, deliverySettings, trustSectionSettings: contextSettings, homepageSections } = useShop();
 
   const settings = previewSettings || contextSettings;
+  const deliveryTimes = getDeliveryTimeValues(deliverySettings, language);
 
   if (!previewSettings && homepageSections && homepageSections.showTrustBadges === false) {
     return null;
@@ -130,6 +133,17 @@ export const TrustSection: React.FC<TrustSectionProps> = ({ previewSettings }) =
             </div>
           );
         })}
+      </div>
+
+      {/* Uniform Delivery Time Summary on Homepage */}
+      <div className="mt-6 pt-5 border-t border-[#e6e3dd] flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-5 text-xs sm:text-sm text-[#374151] tabular-nums">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-[#111827]">
+          <Truck className="w-4 h-4 text-[#15803d] shrink-0" />
+          <span>{t('ডেলিভারি সময়:', 'Delivery Time:')}</span>
+        </span>
+        <span className="font-medium text-[#111827]">{deliveryTimes.insideLabeled}</span>
+        <span className="hidden sm:inline text-[#d1d5db]">|</span>
+        <span className="font-medium text-[#111827]">{deliveryTimes.outsideLabeled}</span>
       </div>
     </section>
   );

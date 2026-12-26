@@ -3,17 +3,13 @@ import { Phone, Mail, MapPin, Store } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { buildCategoryUrl, navigateTo } from '../utils/navigation';
 import { isValidCustomerPhone, sanitizePhoneForDialer } from '../utils/cart';
-import {
-  COPYRIGHT_YEAR,
-  DEFAULT_CHATTOGRAM_DELIVERY_DAYS_BN,
-  DEFAULT_CHATTOGRAM_DELIVERY_DAYS_EN,
-  DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_BN,
-  DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_EN,
-} from '../data/adminSettings';
+import { COPYRIGHT_YEAR } from '../data/adminSettings';
+import { getDeliveryTimeValues } from '../utils/deliveryTime';
 
 export const Footer: React.FC = () => {
-  const { language, t, websiteSettings, categories } = useShop();
+  const { language, t, websiteSettings, deliverySettings, categories } = useShop();
   const [logoErr, setLogoErr] = React.useState(false);
+  const deliveryTimes = getDeliveryTimeValues(deliverySettings, language);
 
   const hotlineRaw = (websiteSettings.hotline || '').trim();
   const hasHotline = hotlineRaw.length > 0 && isValidCustomerPhone(hotlineRaw);
@@ -257,10 +253,7 @@ export const Footer: React.FC = () => {
               )}
             </p>
             <p className="text-gray-300 text-[11px] leading-relaxed mb-3.5 tabular-nums">
-              {t(
-                `চট্টগ্রাম শহরের ভিতরে: ${DEFAULT_CHATTOGRAM_DELIVERY_DAYS_BN} · চট্টগ্রামের বাইরে: ${DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_BN}`,
-                `Inside Chattogram: ${DEFAULT_CHATTOGRAM_DELIVERY_DAYS_EN} · Outside Chattogram: ${DEFAULT_OUTSIDE_CHATTOGRAM_DELIVERY_DAYS_EN}`
-              )}
+              {deliveryTimes.summaryLine}
             </p>
 
             <div className="flex flex-wrap gap-2">

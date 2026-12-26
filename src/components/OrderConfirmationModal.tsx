@@ -3,6 +3,7 @@ import { CheckCircle2, Truck, Printer, ShoppingBag, Copy, Check, X } from 'lucid
 import { useShop } from '../context/ShopContext';
 import { inferDeliveryZone } from '../utils/cart';
 import { toLocalizedDigits } from '../utils/localize';
+import { formatDeliveryEtaForZone, DELIVERY_LABEL_INSIDE_BN, DELIVERY_LABEL_INSIDE_EN, DELIVERY_LABEL_OUTSIDE_BN, DELIVERY_LABEL_OUTSIDE_EN } from '../utils/deliveryTime';
 
 export const OrderConfirmationModal: React.FC = () => {
   const {
@@ -59,14 +60,11 @@ export const OrderConfirmationModal: React.FC = () => {
   };
 
   const deliveryZone = inferDeliveryZone(order.address.district || '');
-  const deliveryEta =
+  const deliveryEta = formatDeliveryEtaForZone(deliveryZone, deliverySettings, language);
+  const deliveryZoneTitle =
     deliveryZone === 'chattogram'
-      ? language === 'bn'
-        ? deliverySettings?.chattogramDays || '২৪–৪৮ ঘণ্টা'
-        : '24–48 Hours'
-      : language === 'bn'
-        ? deliverySettings?.outsideChattogramDays || deliverySettings?.outsideDhakaDays || '৩–৫ দিন'
-        : '3–5 Days';
+      ? t(DELIVERY_LABEL_INSIDE_BN, DELIVERY_LABEL_INSIDE_EN)
+      : t(DELIVERY_LABEL_OUTSIDE_BN, DELIVERY_LABEL_OUTSIDE_EN);
 
   return (
     <div
@@ -250,7 +248,10 @@ export const OrderConfirmationModal: React.FC = () => {
           <div className="bg-white border border-[#e6e3dd] text-[#111827] p-3.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 mb-5">
             <Truck className="w-5 h-5 text-[#15803d] shrink-0" />
             <span>
-              {t(`আনুমানিক ডেলিভারি সময়: ${deliveryEta}`, `Estimated delivery: ${deliveryEta}`)}
+              {t(
+                `আনুমানিক ডেলিভারি সময় (${deliveryZoneTitle}): ${deliveryEta}`,
+                `Estimated delivery (${deliveryZoneTitle}): ${deliveryEta}`
+              )}
             </span>
           </div>
         )}

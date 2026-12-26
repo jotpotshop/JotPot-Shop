@@ -32,12 +32,20 @@ import { useShop } from '../context/ShopContext';
 import { Order, OrderStatus } from '../types';
 import {
   getPreferredProductImage,
+  inferDeliveryZone,
   isBundleCartItem,
   isValidBangladeshiMobile,
   isValidCustomerPhone,
   normalizeBangladeshiPhone,
   sanitizePhoneForDialer,
 } from '../utils/cart';
+import {
+  DELIVERY_LABEL_INSIDE_BN,
+  DELIVERY_LABEL_INSIDE_EN,
+  DELIVERY_LABEL_OUTSIDE_BN,
+  DELIVERY_LABEL_OUTSIDE_EN,
+  formatDeliveryEtaForZone,
+} from '../utils/deliveryTime';
 import {
   buildCanonicalTimeline,
   buildOrderFromPublicTracking,
@@ -148,6 +156,7 @@ export const OrderTrackingModal: React.FC = () => {
     selectedOrderForInvoice,
     setSelectedOrderForInvoice,
     websiteSettings,
+    deliverySettings,
     t,
     formatPrice,
     language,
@@ -1256,6 +1265,29 @@ export const OrderTrackingModal: React.FC = () => {
                                     .filter(Boolean)
                                     .join(', ') || t('উল্লেখ নেই', 'Not provided')}
                                 </p>
+                                {(() => {
+                                  const orderZone = inferDeliveryZone(order.address?.district || '');
+                                  const orderEta = formatDeliveryEtaForZone(
+                                    orderZone,
+                                    deliverySettings,
+                                    language
+                                  );
+                                  const orderZoneLabel =
+                                    orderZone === 'chattogram'
+                                      ? t(DELIVERY_LABEL_INSIDE_BN, DELIVERY_LABEL_INSIDE_EN)
+                                      : t(DELIVERY_LABEL_OUTSIDE_BN, DELIVERY_LABEL_OUTSIDE_EN);
+                                  return (
+                                    <p className="text-xs sm:text-sm font-semibold text-[#15803d] pt-1 tabular-nums flex items-center gap-1.5">
+                                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        {t(
+                                          `ডেলিভারি সময় (${orderZoneLabel}): ${orderEta}`,
+                                          `Delivery Time (${orderZoneLabel}): ${orderEta}`
+                                        )}
+                                      </span>
+                                    </p>
+                                  );
+                                })()}
                                 {isGuestVerifiedView && (
                                   <p className="text-xs font-medium text-[#6b7280] pt-1">
                                     {t(
